@@ -126,8 +126,8 @@ class TestBaseCoco(unittest.TestCase):
         # Each item should be (img_id, cat_id, [annotations])
         for item in serialized_list:
             self.assertEqual(len(item), 3)  # (img_id, cat_id, ann_list)
-            self.assertIsInstance(item[0], float)  # img_id
-            self.assertIsInstance(item[1], float)  # cat_id
+            self.assertIsInstance(item[0], int)  # img_id
+            self.assertIsInstance(item[1], int)  # cat_id
             self.assertIsInstance(item[2], list)  # annotation list
 
         # Test deserialization
