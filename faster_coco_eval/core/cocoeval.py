@@ -310,8 +310,9 @@ class COCOeval:
         """
         p = self.params
         # dimention here should be Nxm
-        gts = self.gt_dataset.get(imgId, catId)
-        dts = self.dt_dataset.get(imgId, catId)
+        # With useCats=0 the evaluator passes catId=-1 and pools every category, as computeIoU does.
+        gts = self.gt_dataset.get_instances([imgId], [catId] if p.useCats else p.catIds, bool(p.useCats))[0][0]
+        dts = self.dt_dataset.get_instances([imgId], [catId] if p.useCats else p.catIds, bool(p.useCats))[0][0]
 
         inds = np.argsort([-d["score"] for d in dts], kind="mergesort")
         dts = [dts[i] for i in inds]
