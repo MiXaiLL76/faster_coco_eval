@@ -200,6 +200,38 @@ def test_accumulation_is_deterministic_across_category_area_tasks():
     assert evaluator.eval["matched"] == first_matches
 
 
+@pytest.mark.parametrize("first_id", [2**53, 2**64 - 2])
+def test_evaluate_keeps_image_ids_that_float64_cannot_separate(first_id: int):
+    """Ids above 2**53 must not be merged with their neighbours."""
+    gt = COCO()
+    gt.dataset = {
+        "images": [
+            {"id": first_id, "width": 20, "height": 20},
+            {"id": first_id + 1, "width": 20, "height": 20},
+        ],
+        "annotations": [
+            {
+                "id": 1,
+                "image_id": first_id,
+                "category_id": 1,
+                "bbox": [0.0, 0.0, 10.0, 10.0],
+                "area": 100.0,
+                "iscrowd": 0,
+            }
+        ],
+        "categories": [{"id": 1, "name": "object"}],
+    }
+    gt.createIndex()
+    dt = gt.loadRes([{"image_id": first_id + 1, "category_id": 1, "bbox": [0.0, 0.0, 10.0, 10.0], "score": 1.0}])
+    evaluator = COCOeval_faster(gt, dt, iouType="bbox", print_function=lambda *_: None)
+
+    evaluator.evaluate()
+    evaluator.accumulate()
+    evaluator.summarize()
+
+    assert evaluator.stats[0] == 0.0
+
+
 def test_evaluate_rle_iou_worker_cap_two_overlaps_real_iou_results(monkeypatch: pytest.MonkeyPatch):
     """Two RLE IoUs should overlap and retain the serial evaluator's values."""
     expected_concurrent_pairs = 2

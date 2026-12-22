@@ -36,7 +36,7 @@ class LightweightDataset {
         }
 
         // Store reference to annotation instead of copying data
-        void append_ref(double img_id, double cat_id, py::object ann_ref);
+        void append_ref(ObjectId img_id, ObjectId cat_id, py::object ann_ref);
 
         // Store a whole annotation sequence in one call, returning the set of
         // (image_id, category_id) tuples encountered. Set skip_dropped to skip
@@ -57,29 +57,29 @@ class LightweightDataset {
         void load_tuple(py::tuple pickle_data);
 
         // Get all Python dict annotations for a given image/category pair
-        std::vector<py::dict> get(double img_id, double cat_id);
+        std::vector<py::dict> get(ObjectId img_id, ObjectId cat_id);
 
         // Get C++ annotation objects with caching for performance
         const std::vector<InstanceAnnotation>& get_cpp_annotations(
-            double img_id, double cat_id) const;
+            ObjectId img_id, ObjectId cat_id) const;
 
         // Clear cache entry for specific (img_id, cat_id) to free memory
-        void clear_cache_entry(double img_id, double cat_id) const;
+        void clear_cache_entry(ObjectId img_id, ObjectId cat_id) const;
 
         // Get all C++ annotation objects for provided img_ids and cat_ids
         std::vector<std::vector<std::vector<InstanceAnnotation>>>
-        get_cpp_instances(const std::vector<double>& img_ids,
-                          const std::vector<double>& cat_ids,
+        get_cpp_instances(const std::vector<ObjectId>& img_ids,
+                          const std::vector<ObjectId>& cat_ids,
                           const bool& useCats) const;
 
         // Get all Python dict annotations for provided img_ids and cat_ids
         std::vector<std::vector<std::vector<py::dict>>> get_instances(
-            const std::vector<double>& img_ids,
-            const std::vector<double>& cat_ids, const bool& useCats);
+            const std::vector<ObjectId>& img_ids,
+            const std::vector<ObjectId>& cat_ids, const bool& useCats);
 
         // Legacy compatibility - same as append_ref but with different
         // signature
-        void append(double img_id, double cat_id, const py::dict& ann) {
+        void append(ObjectId img_id, ObjectId cat_id, const py::dict& ann) {
                 append_ref(img_id, cat_id, py::cast<py::object>(ann));
         }
 

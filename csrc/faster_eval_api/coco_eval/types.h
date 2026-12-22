@@ -1,10 +1,18 @@
 #pragma once
 
+#include <pybind11/pybind11.h>
+
 #include <cstdint>
 #include <vector>
 
 namespace coco_eval {
 namespace COCOeval {
+
+// Image or category id. Ids come from Python as ints of up to 64 bits (or as
+// integral floats); passing them through double would merge ids above 2**53.
+struct ObjectId {
+        int64_t value;
+};
 
 // Annotation data for a single object instance in an image
 struct InstanceAnnotation {
@@ -38,3 +46,29 @@ struct MatchedAnnotation {
 
 }  // namespace COCOeval
 }  // namespace coco_eval
+
+namespace pybind11 {
+namespace detail {
+template <>
+struct type_caster<coco_eval::COCOeval::ObjectId> {
+        PYBIND11_TYPE_CASTER(coco_eval::COCOeval::ObjectId, const_name("int"));
+
+        bool load(handle src, bool) {
+                if (!PyFloat_Check(src.ptr()) && !PyIndex_Check(src.ptr())) {
+                        return false;
+                }
+                object number =
+                    reinterpret_steal<object>(PyNumber_Long(src.ptr()));
+                if (!number) {
+                        PyErr_Clear();
+                        return false;
+                }
+                // Ids from 2**63 up wrap to negative values, so both signed
+                // and unsigned 64-bit ids stay distinct.
+                value.value = static_cast<int64_t>(
+                    PyLong_AsUnsignedLongLongMask(number.ptr()));
+                return true;
+        }
+};
+}  // namespace detail
+}  // namespace pybind11

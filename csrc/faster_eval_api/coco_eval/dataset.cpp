@@ -17,10 +17,9 @@ namespace coco_eval {
 namespace COCOeval {
 
 // Store reference to annotation instead of copying data
-void LightweightDataset::append_ref(double img_id, double cat_id,
+void LightweightDataset::append_ref(ObjectId img_id, ObjectId cat_id,
                                     py::object ann_ref) {
-        const std::pair<int64_t, int64_t> key{static_cast<int64_t>(img_id),
-                                              static_cast<int64_t>(cat_id)};
+        const std::pair<int64_t, int64_t> key{img_id.value, cat_id.value};
         annotation_refs[key].emplace_back(ann_ref);
 }
 
@@ -65,8 +64,8 @@ py::set LightweightDataset::append_batch(const py::sequence& annotations,
                 const py::object cat_obj = ann[category_key];
 
                 const std::pair<int64_t, int64_t> key{
-                    static_cast<int64_t>(img_obj.cast<double>()),
-                    static_cast<int64_t>(cat_obj.cast<double>())};
+                    img_obj.cast<ObjectId>().value,
+                    cat_obj.cast<ObjectId>().value};
                 annotation_refs[key].emplace_back(
                     py::reinterpret_borrow<py::object>(item));
 
@@ -109,9 +108,8 @@ py::tuple LightweightDataset::make_tuple() const {
                         py_ann_list.append(ann);
                 }
 
-                serialized_data.append(py::make_tuple(
-                    static_cast<double>(key.first),
-                    static_cast<double>(key.second), py_ann_list));
+                serialized_data.append(
+                    py::make_tuple(key.first, key.second, py_ann_list));
         }
 
         return py::make_tuple(static_cast<int>(annotation_refs.size()),
@@ -138,12 +136,11 @@ void LightweightDataset::load_tuple(py::tuple pickle_data) {
                 py::tuple entry = item.cast<py::tuple>();
                 if (entry.size() != 3) continue;
 
-                double img_id = entry[0].cast<double>();
-                double cat_id = entry[1].cast<double>();
                 py::list ann_list = entry[2].cast<py::list>();
 
-                std::pair<int64_t, int64_t> key{static_cast<int64_t>(img_id),
-                                                static_cast<int64_t>(cat_id)};
+                std::pair<int64_t, int64_t> key{
+                    entry[0].cast<ObjectId>().value,
+                    entry[1].cast<ObjectId>().value};
 
                 std::vector<py::object> annotations;
                 for (auto ann : ann_list) {
@@ -156,9 +153,9 @@ void LightweightDataset::load_tuple(py::tuple pickle_data) {
 }
 
 // Get all Python dict annotations for a given image/category pair
-std::vector<py::dict> LightweightDataset::get(double img_id, double cat_id) {
-        const std::pair<int64_t, int64_t> key(static_cast<int64_t>(img_id),
-                                              static_cast<int64_t>(cat_id));
+std::vector<py::dict> LightweightDataset::get(ObjectId img_id,
+                                              ObjectId cat_id) {
+        const std::pair<int64_t, int64_t> key(img_id.value, cat_id.value);
         auto it = annotation_refs.find(key);
         if (it != annotation_refs.end()) {
                 std::vector<py::dict> result;
@@ -363,10 +360,9 @@ InstanceAnnotation LightweightDataset::parse_py_annotation(
 
 // Get C++ annotation objects with caching for performance
 const std::vector<InstanceAnnotation>& LightweightDataset::get_cpp_annotations(
-    double img_id, double cat_id) const {
+    ObjectId img_id, ObjectId cat_id) const {
         static const std::vector<InstanceAnnotation> kEmpty;
-        const std::pair<int64_t, int64_t> key(static_cast<int64_t>(img_id),
-                                              static_cast<int64_t>(cat_id));
+        const std::pair<int64_t, int64_t> key(img_id.value, cat_id.value);
 
         // Check cache first
         auto cache_it = cpp_cache.find(key);
@@ -394,22 +390,22 @@ const std::vector<InstanceAnnotation>& LightweightDataset::get_cpp_annotations(
 }
 
 // Clear cache entry for specific (img_id, cat_id) to free memory
-void LightweightDataset::clear_cache_entry(double img_id, double cat_id) const {
-        const std::pair<int64_t, int64_t> key(static_cast<int64_t>(img_id),
-                                              static_cast<int64_t>(cat_id));
+void LightweightDataset::clear_cache_entry(ObjectId img_id,
+                                           ObjectId cat_id) const {
+        const std::pair<int64_t, int64_t> key(img_id.value, cat_id.value);
         cpp_cache.erase(key);
 }
 
 // Get all C++ annotation objects for provided img_ids and cat_ids
 std::vector<std::vector<std::vector<InstanceAnnotation>>>
-LightweightDataset::get_cpp_instances(const std::vector<double>& img_ids,
-                                      const std::vector<double>& cat_ids,
+LightweightDataset::get_cpp_instances(const std::vector<ObjectId>& img_ids,
+                                      const std::vector<ObjectId>& cat_ids,
                                       const bool& useCats) const {
         std::vector<std::vector<std::vector<InstanceAnnotation>>> result;
         result.reserve(img_ids.size());  // Reserve space for image indices
 
         for (size_t i = 0; i < img_ids.size(); ++i) {
-                int64_t img_id = static_cast<int64_t>(img_ids[i]);
+                const ObjectId img_id = img_ids[i];
                 if (useCats) {
                         std::vector<std::vector<InstanceAnnotation>>
                             cat_results;
@@ -417,8 +413,7 @@ LightweightDataset::get_cpp_instances(const std::vector<double>& img_ids,
                             cat_ids.size());  // Reserve space for categories
 
                         for (size_t j = 0; j < cat_ids.size(); ++j) {
-                                int64_t cat_id =
-                                    static_cast<int64_t>(cat_ids[j]);
+                                const ObjectId cat_id = cat_ids[j];
                                 cat_results.emplace_back(
                                     get_cpp_annotations(img_id, cat_id));
                         }
@@ -427,8 +422,7 @@ LightweightDataset::get_cpp_instances(const std::vector<double>& img_ids,
                         // Single vector to merge all categories for this image
                         std::vector<InstanceAnnotation> merged;
                         for (size_t j = 0; j < cat_ids.size(); ++j) {
-                                int64_t cat_id =
-                                    static_cast<int64_t>(cat_ids[j]);
+                                const ObjectId cat_id = cat_ids[j];
                                 std::vector<InstanceAnnotation> anns =
                                     get_cpp_annotations(img_id, cat_id);
                                 merged.insert(
@@ -445,14 +439,14 @@ LightweightDataset::get_cpp_instances(const std::vector<double>& img_ids,
 
 // Get all Python dict annotations for provided img_ids and cat_ids
 std::vector<std::vector<std::vector<py::dict>>>
-LightweightDataset::get_instances(const std::vector<double>& img_ids,
-                                  const std::vector<double>& cat_ids,
+LightweightDataset::get_instances(const std::vector<ObjectId>& img_ids,
+                                  const std::vector<ObjectId>& cat_ids,
                                   const bool& useCats) {
         std::vector<std::vector<std::vector<py::dict>>> result;
         result.reserve(img_ids.size());  // Reserve space for images
 
         for (size_t i = 0; i < img_ids.size(); ++i) {
-                int64_t img_id = static_cast<int64_t>(img_ids[i]);
+                const ObjectId img_id = img_ids[i];
 
                 if (useCats) {
                         std::vector<std::vector<py::dict>> cat_results;
@@ -460,8 +454,7 @@ LightweightDataset::get_instances(const std::vector<double>& img_ids,
                             cat_ids.size());  // Reserve space for categories
 
                         for (size_t j = 0; j < cat_ids.size(); ++j) {
-                                int64_t cat_id =
-                                    static_cast<int64_t>(cat_ids[j]);
+                                const ObjectId cat_id = cat_ids[j];
                                 cat_results.emplace_back(get(img_id, cat_id));
                         }
                         result.emplace_back(std::move(cat_results));
@@ -469,8 +462,7 @@ LightweightDataset::get_instances(const std::vector<double>& img_ids,
                         // Single vector to merge all categories for this image
                         std::vector<py::dict> merged;
                         for (size_t j = 0; j < cat_ids.size(); ++j) {
-                                int64_t cat_id =
-                                    static_cast<int64_t>(cat_ids[j]);
+                                const ObjectId cat_id = cat_ids[j];
 
                                 std::vector<py::dict> anns =
                                     get(img_id, cat_id);
