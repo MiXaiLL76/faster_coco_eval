@@ -94,6 +94,17 @@ class TestExtraDraw(unittest.TestCase):
         # Contains closing bbox and 2 keypoint edges, but order may differ due to implementation details
         self.assertTrue(20 in result.x and 10 in result.y)
 
+    def test_generate_ann_polygon_skips_unlabeled_keypoints(self):
+        ann = {"keypoints": [20, 20, 2, 30, 30, 2, 0, 0, 0], "category_id": 1}
+        result = generate_ann_polygon(
+            ann,
+            (255, 0, 0, 0.5),
+            iouType="keypoints",
+            category_id_to_skeleton={1: [(1, 2), (2, 3)]},
+        )
+        self.assertEqual(list(result.x), [20, 30, None])
+        self.assertEqual(list(result.y), [20, 30, None])
+
     def test_display_image(self):
         fig = display_image(self.dummy_coco, image_id=1, return_fig=True)
         self.assertIsInstance(fig, go.Figure)

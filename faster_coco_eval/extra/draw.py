@@ -99,7 +99,8 @@ def generate_ann_polygon(
             return
 
         xyz = np.array(keypoints).reshape(-1, 3)
-        ready_bones = {i: True for i in range(xyz.shape[0])}
+        # skip bones which touch a keypoint with v=0 (not labeled)
+        ready_bones = {i: xyz[i, 2] > 0 for i in range(xyz.shape[0])}
         for p1, p2 in skeleton:
             if ready_bones.get(p1 - 1, False) and ready_bones.get(p2 - 1, False):
                 all_x += [xyz[int(p1 - 1), 0], xyz[int(p2 - 1), 0], None]
