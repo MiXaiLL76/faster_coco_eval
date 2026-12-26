@@ -56,3 +56,22 @@ def test_build_ced_curve_avoids_repeating_zero_error_points():
     curves = _build_ced_curves([0.0])
 
     assert curves[0]["mae"]["MEAN"] == {"x": [0, 0.0], "y": [0, 1]}
+
+
+def test_build_ced_curve_ignores_unlabeled_keypoints():
+    """Keypoints with v=0 have no ground truth position to compare against."""
+    curves = Curves.__new__(Curves)
+    curves.cocoGt = SimpleNamespace(
+        cats={1: {"id": 1, "name": "cat", "keypoints": ["nose", "tail"]}},
+        anns={0: {"keypoints": [10.0, 10.0, 2, 0.0, 0.0, 0], "matched": True, "dt_id": 0}},
+        get_ann_ids=lambda cat_ids: [0],
+    )
+    curves.cocoDt = SimpleNamespace(anns={0: {"keypoints": [11.0, 11.0, 2, 500.0, 500.0, 2]}})
+    curves.eval = {}
+    curves.iouType = "keypoints"
+
+    result = curves.build_ced_curve(mae_count=3)
+
+    assert curves.cocoDt.anns[0]["mae"] == 1.0
+    assert result[0]["mae"]["MEAN"]["x"][-1] == 1.0
+    assert "tail" not in result[0]["mae"]
