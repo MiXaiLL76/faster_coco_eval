@@ -703,3 +703,76 @@ class TestDatasetAppendBatch:
         pairs = Dataset().append_batch(anns, True)
 
         assert pairs == {(1, 1)}
+
+
+@pytest.mark.parametrize("separate_eval", [False, True])
+@pytest.mark.parametrize(
+    ("iou_thresholds", "second_score", "max_dets", "expected_precision"),
+    [
+        pytest.param([0.5, 0.75], 0.9, [1, 10, 100], 0.5, id="equal-scores"),
+        pytest.param([0.75, 0.5], 0.8, [1, 10, 100], 1.0, id="lower-score"),
+        pytest.param([0.5], 0.9, [1, 10, 100], 0.5, id="iou50-only"),
+        pytest.param([0.5], 0.9, [1], 1.0, id="duplicate-beyond-limit"),
+    ],
+)
+def test_extended_metrics_count_each_object_once_at_iou50(
+    iou_thresholds: list[float],
+    second_score: float,
+    max_dets: list[int],
+    expected_precision: float,
+    separate_eval: bool,
+):
+    """A second box matching only at higher IoU is a duplicate at IoU 0.50."""
+    evaluator = _make_eval()
+    evaluator.separate_eval = separate_eval
+    evaluator.params.iouThrs = np.array(iou_thresholds)
+    evaluator.params.maxDets = max_dets
+    evaluator.cocoDt = evaluator.cocoGt.loadRes([
+        {"image_id": 1, "category_id": 1, "bbox": [0, 0, 6, 10], "score": 0.9},
+        {"image_id": 1, "category_id": 1, "bbox": [0, 0, 10, 10], "score": second_score},
+    ])
+
+    evaluator.run()
+    metrics = evaluator.extended_metrics
+
+    assert metrics["recall"] == pytest.approx(1.0)
+    assert metrics["precision"] == pytest.approx(expected_precision)
+    assert metrics["class_map"][0]["recall"] == pytest.approx(1.0)
+    assert metrics["class_map"][0]["precision"] == pytest.approx(expected_precision)
+    assert metrics["map"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("image_ids", "is_crowd"),
+    [pytest.param([1], 0, id="image-subset"), pytest.param([1, 2], 1, id="ignored-crowd")],
+)
+def test_extended_metrics_skip_excluded_matches(image_ids: list[int], is_crowd: int):
+    """Neither excluded images nor matches to crowd regions count toward F1."""
+    evaluator = _make_eval(num_pairs=2)
+    evaluator.cocoGt.anns[2]["iscrowd"] = is_crowd
+    evaluator.params.imgIds = image_ids
+
+    evaluator.run()
+    metrics = evaluator.extended_metrics
+
+    assert metrics["precision"] == pytest.approx(1.0)
+    assert metrics["recall"] == pytest.approx(1.0)
+
+
+def test_extended_metrics_pool_categories_when_usecats_is_disabled():
+    """A correct box with a different label matches in class-agnostic mode."""
+    gt = COCO({
+        "images": [{"id": 1, "height": 20, "width": 20}],
+        "categories": [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}],
+        "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 10, 10], "area": 100}],
+    })
+    dt = gt.loadRes([{"image_id": 1, "category_id": 2, "bbox": [0, 0, 10, 10], "score": 0.9}])
+    evaluator = COCOeval_faster(gt, dt, "bbox")
+    evaluator.params.useCats = 0
+
+    evaluator.run()
+    metrics = evaluator.extended_metrics
+
+    assert metrics["precision"] == pytest.approx(1.0)
+    assert metrics["recall"] == pytest.approx(1.0)
+    assert [row["class"] for row in metrics["class_map"]] == ["all"]

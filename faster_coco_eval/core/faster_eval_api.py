@@ -308,95 +308,45 @@ class COCOeval_faster(COCOevalBase):
             - Uses COCO-style evaluation results (precision and scores arrays).
             - Filters out classes with NaN results in any metric.
             - The best F1-score across confidence thresholds is used to select macro precision and recall.
-            - Precision and recall are computed from actual (non-interpolated) detection data to avoid
-              over-estimating precision when false positives exist below the recall ceiling.
+            - Precision and recall use non-ignored detections at IoU 0.50, the first area range and the
+              largest detection limit. With useCats disabled, the evaluation pools all selected categories.
         """
-        # Extract IoU thresholds from parameters
-        iou_thrs = self.params.iouThrs
-
-        # Indices for IoU=0.50, first area, and last max dets
-        _iou50_hits = np.where(np.isclose(iou_thrs, 0.50))[0]
-        if len(_iou50_hits) == 0:
+        iou50_idx, raw_scores = self.eval["_scores_at_50"]
+        if iou50_idx < 0:
             raise ValueError(
                 "extended_metrics requires IoU threshold 0.50, "
-                f"but it is not present in params.iouThrs={iou_thrs.tolist()}."
+                f"but it is not present in params.iouThrs={np.asarray(self.params.iouThrs).tolist()}."
             )
-        iou50_idx, area_idx, maxdet_idx = (int(_iou50_hits[0]), 0, -1)
+        area_idx, maxdet_idx = 0, -1
         P = self.eval["precision"]
 
-        # --- Compute actual (non-interpolated) precision/recall by sweeping confidence thresholds ---
-        # Build set of TP detection IDs: detections matched to a GT with actual IoU >= 0.50
-        tp_dt_ids = {int(k.split("_", 1)[0]) for k, iou in self.eval["matched"].items() if iou >= 0.5}
+        # The public matched pairs combine all IoUs and area ranges. A lower-scoring
+        # duplicate may match at a stricter IoU even though it is a false positive at 0.50.
+        # Native accumulation retains the actual TP/FP scores in descending order.
+        class_scores = {k: (n_gt, tp[::-1], fp[::-1]) for k, (n_gt, tp, fp) in enumerate(raw_scores) if n_gt}
+        score_arrays = [scores for _, tp, fp in class_scores.values() for scores in (tp, fp) if scores.size]
+        best_class_metrics = {}
+        macro_precision = macro_recall = 0.0
+        if score_arrays:
+            # Ascending thresholds keep ties inclusive, with equal scores entering together.
+            thresholds = np.unique(np.concatenate(score_arrays))
+            f1_sum = np.zeros_like(thresholds)
+            for n_gt, tp_scores, fp_scores in class_scores.values():
+                tp = tp_scores.size - np.searchsorted(tp_scores, thresholds)
+                fp = fp_scores.size - np.searchsorted(fp_scores, thresholds)
+                f1_sum += 2 * tp / (n_gt + tp + fp)
 
-        cat_ids_eval = (
-            self.params.catIds
-            if self.params.useCats
-            else list({ann["category_id"] for ann in self.cocoDt.anns.values()})
-        )
-
-        # Per-class: build sorted (descending) score arrays and cumulative TP counts
-        class_arrays = {}  # cat_id -> (scores_desc, cum_tp)
-        class_items: dict = {}
-        for dt_id, ann in self.cocoDt.anns.items():
-            cat_id = ann["category_id"]
-            class_items.setdefault(cat_id, []).append((float(ann["score"]), int(dt_id in tp_dt_ids)))
-        for cat_id, items in class_items.items():
-            items.sort(key=lambda x: -x[0])
-            scores = np.array([s for s, _ in items])
-            is_tp = np.array([t for _, t in items])
-            class_arrays[cat_id] = (scores, np.cumsum(is_tp))
-
-        # Total non-crowd GTs per class
-        total_gts: dict = {}
-        for ann in self.cocoGt.anns.values():
-            if not ann.get("iscrowd", 0):
-                total_gts[ann["category_id"]] = total_gts.get(ann["category_id"], 0) + 1
-
-        # Candidate thresholds: all unique detection scores, ascending
-        # Iterating ascending ensures the FIRST threshold reaching the maximum macro-F1
-        # is the most inclusive one (lowest confidence → highest recall).
-        all_thresholds = sorted({float(ann["score"]) for ann in self.cocoDt.anns.values()})
-
-        best_macro_f1 = -np.inf
-        # best_class_metrics is populated inside the loop when a better macro-F1 is found.
-        # If no threshold produces valid metrics (e.g., no detections at all), it stays
-        # empty and per-class precision/recall will be reported as NaN (and filtered out).
-        best_class_metrics: dict = {}
-        macro_precision = 0.0
-        macro_recall = 0.0
-
-        for threshold in all_thresholds:
-            cat_precs, cat_recs, cat_f1s, cat_ids_valid = [], [], [], []
-            for cat_id in cat_ids_eval:
-                n_gt = total_gts.get(cat_id, 0)
-                if n_gt == 0:
-                    continue
-                if cat_id in class_arrays:
-                    scores, cum_tp = class_arrays[cat_id]
-                    # Count detections with score >= threshold using binary search
-                    n_above = int(np.searchsorted(-scores, -threshold, side="right"))
-                    tp = int(cum_tp[n_above - 1]) if n_above > 0 else 0
-                    prec = tp / n_above if n_above > 0 else 0.0
-                    rec = tp / n_gt
-                else:
-                    prec, rec = 0.0, 0.0
-                f1 = 2.0 * prec * rec / (prec + rec) if (prec + rec) > 0.0 else 0.0
-                cat_precs.append(prec)
-                cat_recs.append(rec)
-                cat_f1s.append(f1)
-                cat_ids_valid.append(cat_id)
-
-            if not cat_f1s:
-                continue
-
-            macro_f1 = float(np.mean(cat_f1s))
-            if macro_f1 > best_macro_f1:
-                best_macro_f1 = macro_f1
-                macro_precision = float(np.mean(cat_precs))
-                macro_recall = float(np.mean(cat_recs))
-                best_class_metrics = {
-                    cid: {"precision": p, "recall": r} for cid, p, r in zip(cat_ids_valid, cat_precs, cat_recs)
-                }
+            best_threshold = thresholds[f1_sum.argmax()]
+            for k, (n_gt, tp_scores, fp_scores) in class_scores.items():
+                tp = int(tp_scores.size - np.searchsorted(tp_scores, best_threshold))
+                fp = int(fp_scores.size - np.searchsorted(fp_scores, best_threshold))
+                precision = tp / (tp + fp) if tp + fp else 0.0
+                recall = tp / n_gt
+                best_class_metrics[k] = {"precision": precision, "recall": recall}
+                macro_precision += precision
+                macro_recall += recall
+            macro_precision /= len(class_scores)
+            macro_recall /= len(class_scores)
 
         per_class = []
         if self.params.useCats:
@@ -414,7 +364,7 @@ class COCOeval_faster(COCOevalBase):
                     else float("nan")
                 )
 
-                class_m = best_class_metrics.get(int(cid), {})
+                class_m = best_class_metrics.get(k, {})
                 pc = class_m.get("precision", float("nan"))
                 rc = class_m.get("recall", float("nan"))
 
