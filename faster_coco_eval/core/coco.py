@@ -416,10 +416,14 @@ class COCO:
         resFile: str | os.PathLike | pathlib.PosixPath | pathlib.WindowsPath | dict | list | np.ndarray,
         min_score: float = 0.0,
     ) -> "COCO":
-        """Load result file and return a result api object.
+        """Load predictions and return a result API object.
+
+        For list inputs, derived fields such as IDs and areas are added to
+        copies of the result dictionaries. Nested values are shared unless
+        the COCO object was created with use_deepcopy=True.
 
         Args:
-            resFile (Union[str, os.PathLike, pathlib.PosixPath, pathlib.WindowsPath, dict, list, np.ndarray]): File name of result file or numpy array.
+            resFile (Union[str, os.PathLike, pathlib.PosixPath, pathlib.WindowsPath, dict, list, np.ndarray]): Path to a result file, list of predictions, or NumPy array.
             min_score (float, optional): Minimum score to consider a result. Defaults to 0.0.
 
         Returns:
@@ -432,7 +436,7 @@ class COCO:
         self.print_function("Loading and preparing results...")
         tic = time.time()
         if isinstance(resFile, (str, os.PathLike, dict, list)):
-            anns = COCO.load_json(resFile, getattr(self, "use_deepcopy", False))
+            anns = COCO.load_json(resFile)
         elif type(resFile) is np.ndarray:
             anns = self.loadNumpyAnnotations(resFile)
         else:
@@ -450,6 +454,11 @@ class COCO:
             res.createIndex()
             self.print_function(f"Done (t={time.time() - tic:0.2f}s)")
             return res
+
+        if isinstance(resFile, list):
+            # load_json copies the list, but the fields added below belong to each result.
+            copy_ann = copy.deepcopy if getattr(self, "use_deepcopy", False) else dict.copy
+            anns = [copy_ann(ann) for ann in anns]
 
         annsImgIds = [ann["image_id"] for ann in anns]
         assert set(annsImgIds) == (set(annsImgIds) & set(self.getImgIds())), (
