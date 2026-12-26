@@ -486,6 +486,14 @@ int BuildSortedDetectionList(const std::vector<ImageEvaluation>& evaluations,
         return num_valid_ground_truth;
 }
 
+// The interpolated AP curve loses false positives below the recall ceiling.
+// Keep only the score of each non-ignored detection for the IoU 0.50 sweep.
+struct DetectionScores {
+        int num_ground_truth = 0;
+        std::vector<double> true_positives;
+        std::vector<double> false_positives;
+};
+
 // Helper function to Accumulate()
 // Compute a precision recall curve given a sorted list of detected instances
 // encoded in evaluations, evaluation_indices, detection_scores,
@@ -507,7 +515,7 @@ void ComputePrecisionRecallCurve(
     const std::vector<uint64_t>& image_detection_indices,
     std::vector<double>* precisions, std::vector<double>* recalls,
     std::vector<double>* precisions_out, std::vector<double>* scores_out,
-    std::vector<double>* recalls_out) {
+    std::vector<double>* recalls_out, DetectionScores* scores_at_50) {
         if (recalls_out_index < 0 ||
             static_cast<uint64_t>(recalls_out_index) >= recalls_out->size()) {
                 throw std::runtime_error(
@@ -516,6 +524,9 @@ void ComputePrecisionRecallCurve(
 
         // Compute precision/recall for each instance in the sorted list of
         // detections
+        if (scores_at_50) {
+                scores_at_50->num_ground_truth = num_valid_ground_truth;
+        }
         int64_t true_positives_sum = 0, false_positives_sum = 0;
         precisions->clear();
         recalls->clear();
@@ -581,6 +592,13 @@ void ComputePrecisionRecallCurve(
                 if (false_positive) {
                         ++false_positives_sum;
                 }
+                if (scores_at_50 && (true_positive || false_positive)) {
+                        auto& scores = true_positive
+                                           ? scores_at_50->true_positives
+                                           : scores_at_50->false_positives;
+                        scores.push_back(
+                            detection_scores[detection_sorted_index]);
+                }
 
                 const double recall = static_cast<double>(true_positives_sum) /
                                       num_valid_ground_truth;
@@ -640,8 +658,15 @@ py::dict Accumulate(const py::object& params,
             list_to_vec<double>(params.attr("recThrs"));
         const std::vector<int> max_detections =
             list_to_vec<int>(params.attr("maxDets"));
-        const int num_iou_thresholds =
-            (const int)py::len(params.attr("iouThrs"));
+        const auto iou_thresholds = list_to_vec<double>(params.attr("iouThrs"));
+        const int num_iou_thresholds = static_cast<int>(iou_thresholds.size());
+        // Use the first match, as in np.isclose(iouThrs, 0.50).
+        const auto iou50 = std::find_if(
+            iou_thresholds.begin(), iou_thresholds.end(), [](double value) {
+                    return std::abs(value - 0.5) <= 1e-8 + 1e-5 * 0.5;
+            });
+        const auto iou50_index =
+            iou50 == iou_thresholds.end() ? -1 : iou50 - iou_thresholds.begin();
         const int num_recall_thresholds =
             (const int)py::len(params.attr("recThrs"));
         const int num_categories =
@@ -653,6 +678,8 @@ py::dict Accumulate(const py::object& params,
             (const int)py::len(params.attr("maxDets"));
         const int num_images = (const int)py::len(params.attr("imgIds"));
 
+        std::vector<DetectionScores> scores_at_50(
+            iou50_index < 0 ? 0 : num_categories);
         std::vector<double> precisions_out(
             num_iou_thresholds * num_recall_thresholds * num_categories *
                 num_area_ranges * num_max_detections,
@@ -770,6 +797,12 @@ py::dict Accumulate(const py::object& params,
                                                 num_max_detections +
                                             a * num_max_detections + m;
 
+                                        // Only one area task per category
+                                        // writes this slice, at the last
+                                        // maxDets limit.
+                                        const bool collect_scores =
+                                            a == 0 && t == iou50_index &&
+                                            m == num_max_detections - 1;
                                         ComputePrecisionRecallCurve(
                                             precisions_out_index,
                                             precisions_out_stride,
@@ -783,7 +816,9 @@ py::dict Accumulate(const py::object& params,
                                             image_detection_indices,
                                             &precisions, &recalls,
                                             &precisions_out, &scores_out,
-                                            &recalls_out);
+                                            &recalls_out,
+                                            collect_scores ? &scores_at_50[c]
+                                                           : nullptr);
                                 }
                         }
                 };
@@ -886,9 +921,19 @@ py::dict Accumulate(const py::object& params,
         std::vector<int64_t> matches_shape = {
             num_iou_thresholds * num_area_ranges, -1};
 
+        py::list raw_scores;
+        for (const auto& scores : scores_at_50) {
+                const auto& tp = scores.true_positives;
+                const auto& fp = scores.false_positives;
+                raw_scores.append(py::make_tuple(
+                    scores.num_ground_truth, py::array(tp.size(), tp.data()),
+                    py::array(fp.size(), fp.data())));
+        }
+
         return py::dict(
             "params"_a = params, "counts"_a = counts,
             "date"_a = py::str(buffer),
+            "_scores_at_50"_a = py::make_tuple(iou50_index, raw_scores),
 
             "matched"_a = matched,
 
