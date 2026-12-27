@@ -4,7 +4,7 @@
 import logging
 import os
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from operator import itemgetter
 from typing import Literal
 
@@ -12,12 +12,17 @@ import numpy as np
 
 import faster_coco_eval.faster_eval_api_cpp as _C
 from faster_coco_eval.core import mask as maskUtils
-from faster_coco_eval.core.coco import COCO
+from faster_coco_eval.core.coco import COCO, ImageId, _image_id
 from faster_coco_eval.version import __author__, __version__
 
 iouTypeT = Literal["segm", "bbox", "keypoints", "keypoints_crowd", "boundary"]
 
 logger = logging.getLogger(__name__)
+
+
+def _sorted_unique_ids(ids: Iterable[ImageId]) -> list[ImageId]:
+    """Deduplicate IDs without array coercion, ordering numbers before text."""
+    return sorted({_image_id(value) for value in ids}, key=lambda value: (isinstance(value, str), value))
 
 
 class COCOeval:
@@ -89,11 +94,11 @@ class COCOeval:
             self.params.maxDets = [300]
 
         if self.cocoGt is not None:
-            self.params.imgIds = sorted(self.cocoGt.getImgIds())
-            self.params.catIds = sorted(self.cocoGt.getCatIds())
+            self.params.imgIds = _sorted_unique_ids(self.cocoGt.getImgIds())
+            self.params.catIds = _sorted_unique_ids(self.cocoGt.getCatIds())
 
             if iouType == "keypoints":
-                self.params.catIds = sorted(list(self.cocoGt.cat_img_map.keys()))
+                self.params.catIds = _sorted_unique_ids(self.cocoGt.cat_img_map)
 
         self._print_function = print_function  # output print function
 
@@ -177,11 +182,11 @@ class COCOeval:
 
         img_sizes = defaultdict(tuple)
 
-        def get_img_size_by_id(image_id: int, dataset: COCO) -> tuple:
+        def get_img_size_by_id(image_id: ImageId, dataset: COCO) -> tuple:
             """Get image size by image id.
 
             Args:
-                image_id (int): Image ID.
+                image_id (ImageId): Image ID.
                 dataset (COCO): COCO dataset.
 
             Returns:
@@ -256,12 +261,12 @@ class COCOeval:
             freq_groups[p.img_count_lbl.index(frequency)].append(idx)
         return freq_groups
 
-    def computeIoU(self, imgId: int, catId: int) -> list[float] | np.ndarray:
+    def computeIoU(self, imgId: ImageId, catId: int) -> list[float] | np.ndarray:
         """Compute IoU between ground truth and detection for a given image and
         category.
 
         Args:
-            imgId (int): Image ID.
+            imgId (ImageId): Image ID.
             catId (int): Category ID.
 
         Returns:
@@ -313,12 +318,12 @@ class COCOeval:
 
         return ious
 
-    def computeOks(self, imgId: int, catId: int) -> list[float] | np.ndarray:
+    def computeOks(self, imgId: ImageId, catId: int) -> list[float] | np.ndarray:
         """Compute OKS between ground truth and detection for a given image and
         category.
 
         Args:
-            imgId (int): Image ID.
+            imgId (ImageId): Image ID.
             catId (int): Category ID.
 
         Returns:
@@ -326,8 +331,9 @@ class COCOeval:
         """
         p = self.params
         # dimention here should be Nxm
-        gts = self.gt_dataset.get(imgId, catId)
-        dts = self.dt_dataset.get(imgId, catId)
+        # With useCats=0 the evaluator passes catId=-1 and pools every category, as computeIoU does.
+        gts = self.gt_dataset.get_instances([imgId], [catId] if p.useCats else p.catIds, bool(p.useCats))[0][0]
+        dts = self.dt_dataset.get_instances([imgId], [catId] if p.useCats else p.catIds, bool(p.useCats))[0][0]
 
         inds = np.argsort([-d["score"] for d in dts], kind="mergesort")
         dts = [dts[i] for i in inds]

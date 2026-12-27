@@ -31,6 +31,54 @@ def _isArrayLike(obj):
     return hasattr(obj, "__iter__") and hasattr(obj, "__len__")
 
 
+ImageId = int | float | str
+
+
+def _image_id(value: ImageId) -> ImageId:
+    """Preserve image IDs, converting NumPy scalars to Python numbers."""
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, (np.float16, np.float32, np.float64)):
+        return float(value)
+    return value
+
+
+def _image_id_aliases(images: dict) -> dict[int, str]:
+    """Build unambiguous integer aliases for legacy numeric string IDs."""
+    aliases = {}
+    ambiguous = set()
+    for key in images:
+        if isinstance(key, str):
+            try:
+                number = int(key)
+            except ValueError:
+                continue
+            if number in aliases:
+                ambiguous.add(number)
+            aliases[number] = key
+    for number in ambiguous:
+        del aliases[number]
+    return aliases
+
+
+def _resolve_image_id(value: ImageId, images: dict, aliases: dict[int, str]) -> ImageId:
+    """Prefer exact IDs and fall back to legacy string/integer matching."""
+    if type(value) not in (int, float, str):
+        value = _image_id(value)
+    if value in images:
+        return value
+    if isinstance(value, str):
+        try:
+            number = int(value)
+        except ValueError:
+            return value
+        if number in images:
+            return number
+    if isinstance(value, int):
+        return aliases.get(value, value)
+    return value
+
+
 def _normalize_ids(ids: list[int] | int | None) -> list[int]:
     """Return integer IDs as a list and reject unsupported ID values.
 
@@ -74,6 +122,7 @@ class COCO:
             {},
         )
         self.imgToAnns, self.catToImgs = defaultdict(list), defaultdict(list)
+        self._image_id_aliases = {}
         self.print_function = print_function
         self.use_deepcopy = use_deepcopy
         self.annotation_file = annotation_file
@@ -124,26 +173,29 @@ class COCO:
         if "images" in self.dataset:
             for img in self.dataset["images"]:
                 if type(img["id"]) is not int:
-                    img["id"] = int(img["id"])
+                    img["id"] = _image_id(img["id"])
 
                 imgs[img["id"]] = img
 
+        aliases = _image_id_aliases(imgs)
         if "annotations" in self.dataset:
             # Preserve category-less datasets without branching for every normal COCO annotation.
             if "categories" in self.dataset:
                 for ann in self.dataset["annotations"]:
-                    if type(ann["image_id"]) is not int:
-                        ann["image_id"] = int(ann["image_id"])
+                    image_id = ann["image_id"]
+                    if type(image_id) is not int or (aliases and image_id not in imgs):
+                        image_id = ann["image_id"] = _resolve_image_id(image_id, imgs, aliases)
 
-                    imgToAnns[ann["image_id"]].append(ann)
+                    imgToAnns[image_id].append(ann)
                     anns[ann["id"]] = ann
                     catToImgs[ann["category_id"]].append(ann["image_id"])
             else:
                 for ann in self.dataset["annotations"]:
-                    if type(ann["image_id"]) is not int:
-                        ann["image_id"] = int(ann["image_id"])
+                    image_id = ann["image_id"]
+                    if type(image_id) is not int or (aliases and image_id not in imgs):
+                        image_id = ann["image_id"] = _resolve_image_id(image_id, imgs, aliases)
 
-                    imgToAnns[ann["image_id"]].append(ann)
+                    imgToAnns[image_id].append(ann)
                     anns[ann["id"]] = ann
 
             if 0 in anns:
@@ -169,6 +221,7 @@ class COCO:
         self.imgToAnns = imgToAnns
         self.catToImgs = catToImgs
         self.imgs = imgs
+        self._image_id_aliases = aliases
         self.cats = cats
 
     def info(self):
@@ -180,9 +233,13 @@ class COCO:
         for key, value in self.dataset["info"].items():
             self.print_function(f"{key}: {value}")
 
+    def _resolve_image_ids(self, ids):
+        values = ids if _isArrayLike(ids) and not isinstance(ids, (str, bytes)) else [ids]
+        return [_resolve_image_id(value, self.imgs, self._image_id_aliases) for value in values]
+
     def getAnnIds(
         self,
-        imgIds: list[int] | None = None,
+        imgIds: list[ImageId] | ImageId | None = None,
         catIds: list[int] | None = None,
         areaRng: list[float] | None = None,
         iscrowd: bool | None = None,
@@ -190,7 +247,7 @@ class COCO:
         """Get ann ids that satisfy given filter conditions.
 
         Args:
-            imgIds (List[int], optional): Get anns for given images. Defaults to None.
+            imgIds (list[ImageId] | ImageId, optional): Get anns for given images. Defaults to None.
             catIds (List[int], optional): Get anns for given categories. Defaults to None.
             areaRng (List[float], optional): Get anns for given area range (e.g. [0, inf]). Defaults to None.
             iscrowd (bool, optional): Get anns for given crowd label (False or True). Defaults to None.
@@ -201,7 +258,7 @@ class COCO:
         imgIds = [] if imgIds is None else imgIds
         catIds = [] if catIds is None else catIds
         areaRng = [] if areaRng is None else areaRng
-        imgIds = set(imgIds if _isArrayLike(imgIds) else [imgIds])
+        imgIds = set(self._resolve_image_ids(imgIds))
         catIds = set(catIds if _isArrayLike(catIds) else [catIds])
 
         check_area = len(areaRng) == 2
@@ -244,7 +301,7 @@ class COCO:
 
     def getAnns(
         self,
-        imgIds: list[int] | None = None,
+        imgIds: list[ImageId] | ImageId | None = None,
         catIds: list[int] | None = None,
     ) -> list[dict]:
         """Get annotation objects directly, without a round trip through ids.
@@ -259,7 +316,7 @@ class COCO:
         sequence.
 
         Args:
-            imgIds (List[int], optional): Get anns for given images. Defaults to None.
+            imgIds (list[ImageId] | ImageId, optional): Get anns for given images. Defaults to None.
             catIds (List[int], optional): Get anns for given categories. Defaults to None.
 
         Returns:
@@ -272,7 +329,7 @@ class COCO:
         """
         imgIds = [] if imgIds is None else imgIds
         catIds = [] if catIds is None else catIds
-        imgIds = set(imgIds if _isArrayLike(imgIds) else [imgIds])
+        imgIds = set(self._resolve_image_ids(imgIds))
         catIds = set(catIds if _isArrayLike(catIds) else [catIds])
 
         if not imgIds:
@@ -328,19 +385,21 @@ class COCO:
         ids = [cat["id"] for cat in cats]
         return ids
 
-    def getImgIds(self, imgIds: list[int] | None = None, catIds: list[int] | None = None) -> list[int]:
+    def getImgIds(
+        self, imgIds: list[ImageId] | ImageId | None = None, catIds: list[int] | None = None
+    ) -> list[ImageId]:
         """Get image ids that satisfy given filter conditions.
 
         Args:
-            imgIds (List[int], optional): Get images for given ids. Defaults to None.
+            imgIds (list[ImageId] | ImageId, optional): Get images for given ids. Defaults to None.
             catIds (List[int], optional): Get images with all given categories. Defaults to None.
 
         Returns:
-            List[int]: Integer array of img ids.
+            list[ImageId]: Image IDs.
         """
         imgIds = [] if imgIds is None else imgIds
         catIds = [] if catIds is None else catIds
-        imgIds = imgIds if _isArrayLike(imgIds) else [imgIds]
+        imgIds = self._resolve_image_ids(imgIds)
         catIds = catIds if _isArrayLike(catIds) else [catIds]
 
         if len(imgIds) == len(catIds) == 0:
@@ -376,16 +435,24 @@ class COCO:
         """
         return [self.cats[i] for i in _normalize_ids(ids)]
 
-    def loadImgs(self, ids: list[int] | int | None = None) -> list[dict]:
+    def loadImgs(self, ids: list[ImageId] | ImageId | None = None) -> list[dict]:
         """Load images with the specified ids.
 
         Args:
-            ids (Union[List[int], int], optional): Integer ids specifying images. Defaults to None.
+            ids: One image ID, an iterable of image IDs, or None.
 
         Returns:
             List[dict]: Loaded image objects.
         """
-        return [self.imgs[i] for i in _normalize_ids(ids)]
+        if ids is None:
+            return []
+        values = ids if _isArrayLike(ids) and not isinstance(ids, (str, bytes)) else [ids]
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float, str, np.integer, np.floating))
+            for value in values
+        ):
+            raise TypeError("image ids must be integers, floats, or strings")
+        return [self.imgs[value] for value in self._resolve_image_ids(values)]
 
     @staticmethod
     def load_json(
@@ -416,10 +483,14 @@ class COCO:
         resFile: str | os.PathLike | pathlib.PosixPath | pathlib.WindowsPath | dict | list | np.ndarray,
         min_score: float = 0.0,
     ) -> "COCO":
-        """Load result file and return a result api object.
+        """Load predictions and return a result API object.
+
+        For list inputs, derived fields such as IDs and areas are added to
+        copies of the result dictionaries. Nested values are shared unless
+        the COCO object was created with use_deepcopy=True.
 
         Args:
-            resFile (Union[str, os.PathLike, pathlib.PosixPath, pathlib.WindowsPath, dict, list, np.ndarray]): File name of result file or numpy array.
+            resFile (Union[str, os.PathLike, pathlib.PosixPath, pathlib.WindowsPath, dict, list, np.ndarray]): Path to a result file, list of predictions, or NumPy array.
             min_score (float, optional): Minimum score to consider a result. Defaults to 0.0.
 
         Returns:
@@ -432,7 +503,7 @@ class COCO:
         self.print_function("Loading and preparing results...")
         tic = time.time()
         if isinstance(resFile, (str, os.PathLike, dict, list)):
-            anns = COCO.load_json(resFile, getattr(self, "use_deepcopy", False))
+            anns = COCO.load_json(resFile)
         elif type(resFile) is np.ndarray:
             anns = self.loadNumpyAnnotations(resFile)
         else:
@@ -451,10 +522,15 @@ class COCO:
             self.print_function(f"Done (t={time.time() - tic:0.2f}s)")
             return res
 
-        annsImgIds = [ann["image_id"] for ann in anns]
-        assert set(annsImgIds) == (set(annsImgIds) & set(self.getImgIds())), (
-            "Results do not correspond to current coco set"
-        )
+        if isinstance(resFile, list):
+            # load_json copies the list, but the fields added below belong to each result.
+            copy_ann = copy.deepcopy if getattr(self, "use_deepcopy", False) else dict.copy
+            anns = [copy_ann(ann) for ann in anns]
+
+        for ann in anns:
+            image_id = _resolve_image_id(ann["image_id"], self.imgs, self._image_id_aliases)
+            assert image_id in self.imgs, "Results do not correspond to current coco set"
+            ann["image_id"] = image_id
         if "caption" in anns[0]:
             imgIds = set([img["id"] for img in res.dataset["images"]]) & set([ann["image_id"] for ann in anns])
             res.dataset["images"] = [img for img in res.dataset["images"] if img["id"] in imgIds]
@@ -620,7 +696,7 @@ class COCO:
                 self.print_function(f"{i}/{N}")
             ann += [
                 {
-                    "image_id": int(data[i, 0]),
+                    "image_id": _image_id(data[i, 0]),
                     "bbox": [data[i, 1], data[i, 2], data[i, 3], data[i, 4]],
                     "score": data[i, 5],
                     "category_id": int(data[i, 6]),
@@ -669,7 +745,7 @@ class COCO:
 
     def get_ann_ids(
         self,
-        img_ids: list[int] | None = None,
+        img_ids: list[ImageId] | ImageId | None = None,
         cat_ids: list[int] | None = None,
         area_rng: list[float] | None = None,
         iscrowd: bool | None = None,
@@ -677,7 +753,7 @@ class COCO:
         """Get ann ids that satisfy given filter conditions.
 
         Args:
-            img_ids (List[int], optional): Get anns for given imgs. Defaults to None.
+            img_ids (list[ImageId] | ImageId, optional): Get anns for given imgs. Defaults to None.
             cat_ids (List[int], optional): Get anns for given cats. Defaults to None.
             area_rng (List[float], optional): Get anns with area less than this. Defaults to None.
             iscrowd (bool, optional): Get anns for given crowd label. Defaults to None.
@@ -705,15 +781,17 @@ class COCO:
         """
         return self.getCatIds(cat_names, sup_names, cat_ids)
 
-    def get_img_ids(self, img_ids: list[int] | None = None, cat_ids: list[int] | None = None) -> list[int]:
+    def get_img_ids(
+        self, img_ids: list[ImageId] | ImageId | None = None, cat_ids: list[int] | None = None
+    ) -> list[ImageId]:
         """Get img ids that satisfy given filter conditions.
 
         Args:
-            img_ids (List[int], optional): Get imgs for given ids. Defaults to None.
+            img_ids (list[ImageId] | ImageId, optional): Get imgs for given ids. Defaults to None.
             cat_ids (List[int], optional): Get imgs with all given cats. Defaults to None.
 
         Returns:
-            List[int]: Integer array of img ids.
+            list[ImageId]: Image IDs.
         """
         return self.getImgIds(img_ids, cat_ids)
 
@@ -739,11 +817,11 @@ class COCO:
         """
         return self.loadCats(ids)
 
-    def load_imgs(self, ids: list[int]) -> list[dict]:
+    def load_imgs(self, ids: list[ImageId]) -> list[dict]:
         """Load imgs with the specified ids.
 
         Args:
-            ids (List[int]): Integer ids specifying imgs.
+            ids (list[ImageId]): Image IDs.
 
         Returns:
             List[dict]: Loaded image objects.
