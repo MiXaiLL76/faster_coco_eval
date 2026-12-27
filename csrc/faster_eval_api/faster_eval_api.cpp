@@ -35,7 +35,9 @@ std::string get_compiler_version() {
         return ss.str();
 }
 
-// Dataset state is mutex-protected, and evaluator calls own their working data.
+// Dataset containers are mutex-protected, and annotation fields are read
+// through strong references. Annotation dicts stay shared with Python:
+// concurrent mutation is memory-safe, but may yield mixed field values.
 // Declare no-GIL safety so CPython does not re-enable the GIL at import.
 PYBIND11_MODULE(faster_eval_api_cpp, m, pybind11::mod_gil_not_used()) {
         // Expose utility and COCOeval functions to Python

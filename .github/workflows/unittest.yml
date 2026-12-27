@@ -130,6 +130,6 @@ jobs:
               raise SystemExit("an extension import re-enabled the GIL")
           PY
 
-      - name: Run synchronized native stress regressions
+      - name: Run full test suite without the GIL
         working-directory: ./tests
-        run: python -m pytest -q test_cpp_safety_regressions.py
+        run: python -m pytest -q .

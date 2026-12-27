@@ -33,7 +33,7 @@ void LightweightDataset::append_ref(const ObjectId& img_id,
                                     py::object ann_ref) {
         const ObjectIdPair key{img_id.value, cat_id.value};
         std::lock_guard<std::mutex> guard(mutex);
-        annotation_refs[key].emplace_back(ann_ref);
+        annotation_refs[key].emplace_back(std::move(ann_ref));
         cpp_cache.erase(key);
 }
 
@@ -395,7 +395,8 @@ std::vector<InstanceAnnotation> LightweightDataset::get_cpp_annotations(
     const ObjectId& img_id, const ObjectId& cat_id) const {
         const ObjectIdPair key(img_id.value, cat_id.value);
 
-        for (;;) {
+        constexpr int kMaxAttempts = 8;
+        for (int attempt = 1;; ++attempt) {
                 std::vector<py::object> annotations;
                 uint64_t snapshot_epoch = 0;
                 CppCacheEntry cached;
@@ -443,6 +444,10 @@ std::vector<InstanceAnnotation> LightweightDataset::get_cpp_annotations(
                 }
                 if (cached) {
                         return *cached;
+                }
+                if (attempt == kMaxAttempts) {
+                        // Return the parsed snapshot without caching it.
+                        return parsed_annotations;
                 }
         }
 }

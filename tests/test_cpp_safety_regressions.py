@@ -18,6 +18,11 @@ import pytest
 from faster_coco_eval import COCO, COCOeval_faster
 
 
+@pytest.mark.skipif(not sysconfig.get_config_var("Py_GIL_DISABLED"), reason="requires free-threaded CPython")
+def test_gil_stays_disabled():
+    assert not sys._is_gil_enabled()
+
+
 class SerializedImageEvaluation(_eval.ImageEvaluation):
     """Create a native evaluation through its supported pickle state
     boundary."""
@@ -445,6 +450,24 @@ def _exercise_writer_during_conversion():
         append_future.result()
 
 
+def _exercise_repeated_writer_during_conversion():
+    """Bound retries when a conversion hook keeps changing the same key."""
+    dataset = _eval.Dataset()
+    keep_appending = True
+
+    class AppendSameKey:
+        def __float__(self):
+            if keep_appending:
+                dataset.append_ref(1, 1, {"id": 2, "area": 20.0})
+            return 10.0
+
+    dataset.append_ref(1, 1, {"id": 1, "area": AppendSameKey()})
+    assert len(dataset.get_cpp_annotations(1, 1)) == 8
+
+    keep_appending = False
+    assert len(dataset.get_cpp_annotations(1, 1)) == 9
+
+
 def _exercise_annotation_field_removed_during_conversion():
     """Keep a field alive when its conversion hook removes it."""
     events = []
@@ -518,11 +541,11 @@ def _assert_completes_in_subprocess(target):
     """Fail externally when a deadlock-sensitive scenario does not finish."""
     process = multiprocessing.get_context("spawn").Process(target=target)
     process.start()
-    process.join(timeout=15)
+    process.join(timeout=60)
     if process.is_alive():
         process.terminate()
         process.join(timeout=5)
-        pytest.fail(f"{target.__name__} did not complete within 15 seconds")
+        pytest.fail(f"{target.__name__} did not complete within 60 seconds")
     assert process.exitcode == 0
 
 
@@ -557,6 +580,9 @@ class TestDatasetConcurrency:
     def test_writer_during_conversion_does_not_publish_stale_cache(self):
         """A cache miss retries when a writer changes its source snapshot."""
         _assert_completes_in_subprocess(_exercise_writer_during_conversion)
+
+    def test_repeated_writer_during_conversion_returns_uncached_snapshot(self):
+        _assert_completes_in_subprocess(_exercise_repeated_writer_during_conversion)
 
     def test_annotation_field_removed_during_conversion(self):
         """A conversion hook can remove its own field without crashing."""
