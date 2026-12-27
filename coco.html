@@ -210,7 +210,7 @@ categories.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>imgIds</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get anns for given images. Defaults to None.</p></li>
+<li><p><strong>imgIds</strong> (<em>list</em><em>[</em><em>ImageId</em><em>] </em><em>| </em><em>ImageId</em><em>, </em><em>optional</em>) – Get anns for given images. Defaults to None.</p></li>
 <li><p><strong>catIds</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get anns for given categories. Defaults to None.</p></li>
 <li><p><strong>areaRng</strong> (<em>List</em><em>[</em><em>float</em><em>]</em><em>, </em><em>optional</em>) – Get anns for given area range (e.g. [0, inf]). Defaults to None.</p></li>
 <li><p><strong>iscrowd</strong> (<em>bool</em><em>, </em><em>optional</em>) – Get anns for given crowd label (False or True). Defaults to None.</p></li>
@@ -239,7 +239,7 @@ sequence.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>imgIds</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get anns for given images. Defaults to None.</p></li>
+<li><p><strong>imgIds</strong> (<em>list</em><em>[</em><em>ImageId</em><em>] </em><em>| </em><em>ImageId</em><em>, </em><em>optional</em>) – Get anns for given images. Defaults to None.</p></li>
 <li><p><strong>catIds</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get anns for given categories. Defaults to None.</p></li>
 </ul>
 </dd>
@@ -286,15 +286,15 @@ sequence.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>imgIds</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get images for given ids. Defaults to None.</p></li>
+<li><p><strong>imgIds</strong> (<em>list</em><em>[</em><em>ImageId</em><em>] </em><em>| </em><em>ImageId</em><em>, </em><em>optional</em>) – Get images for given ids. Defaults to None.</p></li>
 <li><p><strong>catIds</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get images with all given categories. Defaults to None.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>Integer array of img ids.</p>
+<dd class="field-even"><p>Image IDs.</p>
 </dd>
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
-<dd class="field-odd"><p>List[int]</p>
+<dd class="field-odd"><p>list[ImageId]</p>
 </dd>
 </dl>
 </dd></dl>
@@ -306,7 +306,7 @@ sequence.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>img_ids</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get anns for given imgs. Defaults to None.</p></li>
+<li><p><strong>img_ids</strong> (<em>list</em><em>[</em><em>ImageId</em><em>] </em><em>| </em><em>ImageId</em><em>, </em><em>optional</em>) – Get anns for given imgs. Defaults to None.</p></li>
 <li><p><strong>cat_ids</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get anns for given cats. Defaults to None.</p></li>
 <li><p><strong>area_rng</strong> (<em>List</em><em>[</em><em>float</em><em>]</em><em>, </em><em>optional</em>) – Get anns with area less than this. Defaults to None.</p></li>
 <li><p><strong>iscrowd</strong> (<em>bool</em><em>, </em><em>optional</em>) – Get anns for given crowd label. Defaults to None.</p></li>
@@ -349,15 +349,15 @@ sequence.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>img_ids</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get imgs for given ids. Defaults to None.</p></li>
+<li><p><strong>img_ids</strong> (<em>list</em><em>[</em><em>ImageId</em><em>] </em><em>| </em><em>ImageId</em><em>, </em><em>optional</em>) – Get imgs for given ids. Defaults to None.</p></li>
 <li><p><strong>cat_ids</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Get imgs with all given cats. Defaults to None.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>Integer array of img ids.</p>
+<dd class="field-even"><p>Image IDs.</p>
 </dd>
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
-<dd class="field-odd"><p>List[int]</p>
+<dd class="field-odd"><p>list[ImageId]</p>
 </dd>
 </dl>
 </dd></dl>
@@ -424,7 +424,7 @@ function.</p>
 <dd><p>Load images with the specified ids.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>ids</strong> (<em>Union</em><em>[</em><em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>int</em><em>]</em><em>, </em><em>optional</em>) – Integer ids specifying images. Defaults to None.</p>
+<dd class="field-odd"><p><strong>ids</strong> (<span class="sphinx_autodoc_typehints-type"><code class="xref py py-class docutils literal notranslate"><span class="pre">list</span></code>[<code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code> | <code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code> | <code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code>] | <code class="xref py py-class docutils literal notranslate"><span class="pre">int</span></code> | <code class="xref py py-class docutils literal notranslate"><span class="pre">float</span></code> | <code class="xref py py-class docutils literal notranslate"><span class="pre">str</span></code> | <code class="xref py py-obj docutils literal notranslate"><span class="pre">None</span></code></span>) – One image ID, an iterable of image IDs, or None.</p>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
 <dd class="field-even"><p>Loaded image objects.</p>
@@ -512,7 +512,7 @@ function.</p>
 <dd><p>Load imgs with the specified ids.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>ids</strong> (<em>List</em><em>[</em><em>int</em><em>]</em>) – Integer ids specifying imgs.</p>
+<dd class="field-odd"><p><strong>ids</strong> (<em>list</em><em>[</em><em>ImageId</em><em>]</em>) – Image IDs.</p>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
 <dd class="field-even"><p>Loaded image objects.</p>
