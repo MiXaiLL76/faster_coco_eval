@@ -335,7 +335,7 @@ def _populated_dataset(pairs: int = 64):
 
 
 def _exercise_concurrent_readers():
-    """Synchronize readers before they populate the shared native cache."""
+    """Synchronize readers before they convert shared annotations."""
     dataset = _populated_dataset()
     barrier = threading.Barrier(8)
     results = []
@@ -348,29 +348,6 @@ def _exercise_concurrent_readers():
         list(pool.map(lambda _: read_all(), range(8)))
 
     assert results == [[2] * 64] * 8
-
-
-def _exercise_reads_with_cache_eviction():
-    """Synchronize cache readers and eviction workers before contention."""
-    dataset = _populated_dataset()
-    barrier = threading.Barrier(6)
-    observed = []
-
-    def read():
-        barrier.wait()
-        observed.extend(len(dataset.get_cpp_annotations(i, 1)) for i in range(64))
-
-    def evict():
-        barrier.wait()
-        for index in range(64):
-            dataset.clear_cache_entry(index, 1)
-
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = [pool.submit(read if index % 2 == 0 else evict) for index in range(6)]
-        for future in futures:
-            future.result()
-
-    assert set(observed) == {2}
 
 
 def _exercise_clean_finalizer_reentry():
@@ -413,7 +390,7 @@ def _exercise_load_conversion_reentry():
 
 
 def _exercise_parse_conversion_reentry():
-    """Re-enter Dataset through annotation conversion on a cache miss."""
+    """Re-enter Dataset through annotation conversion."""
     dataset = _eval.Dataset()
 
     class ReenterFloat:
@@ -426,7 +403,7 @@ def _exercise_parse_conversion_reentry():
 
 
 def _exercise_writer_during_conversion():
-    """Prevent a converted stale snapshot from replacing a newer cache."""
+    """Retry conversion when another thread appends to the same key."""
     dataset = _eval.Dataset()
     conversion_started = threading.Event()
     append_completed = threading.Event()
@@ -514,7 +491,6 @@ def _exercise_annotation_field_replacement():
     def parse():
         barrier.wait()
         for _ in range(10_000):
-            dataset.clear_cache_entry(1, 1)
             assert len(dataset.get_cpp_annotations(1, 1)) == 1
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -550,19 +526,15 @@ def _assert_completes_in_subprocess(target):
 
 
 class TestDatasetConcurrency:
-    """Locking behaviour of the native dataset cache."""
+    """Locking behaviour of the native dataset."""
 
     def test_concurrent_readers_complete(self):
-        """Synchronized cache readers finish within an external timeout."""
+        """Synchronized readers finish within an external timeout."""
         _assert_completes_in_subprocess(_exercise_concurrent_readers)
 
     def test_concurrent_evaluator_and_mask_operations(self):
         """Independent evaluator and mask calls cannot deadlock the process."""
         _assert_completes_in_subprocess(_exercise_concurrent_evaluator_and_mask_operations)
-
-    def test_reads_interleaved_with_cache_eviction_complete(self):
-        """Synchronized readers and evictors return whole cache entries."""
-        _assert_completes_in_subprocess(_exercise_reads_with_cache_eviction)
 
     @pytest.mark.parametrize(
         "scenario",
@@ -577,11 +549,11 @@ class TestDatasetConcurrency:
         """Python callbacks cannot self-deadlock on the Dataset mutex."""
         _assert_completes_in_subprocess(scenario)
 
-    def test_writer_during_conversion_does_not_publish_stale_cache(self):
-        """A cache miss retries when a writer changes its source snapshot."""
+    def test_writer_during_conversion_retries_with_updated_annotations(self):
+        """A reader retries when a writer changes its source snapshot."""
         _assert_completes_in_subprocess(_exercise_writer_during_conversion)
 
-    def test_repeated_writer_during_conversion_returns_uncached_snapshot(self):
+    def test_repeated_writer_during_conversion_returns_snapshot(self):
         _assert_completes_in_subprocess(_exercise_repeated_writer_during_conversion)
 
     def test_annotation_field_removed_during_conversion(self):
@@ -594,11 +566,31 @@ class TestDatasetConcurrency:
         _assert_completes_in_subprocess(_exercise_annotation_field_replacement)
 
     def test_unrelated_writer_does_not_invalidate_snapshot(self):
-        """Cache publication depends only on changes to the requested key."""
+        """Retrying depends only on changes to the requested key."""
         _assert_completes_in_subprocess(_exercise_unrelated_writer_during_conversion)
 
-    def test_append_invalidates_parsed_cache(self):
-        """Native reads include annotations appended after cache population."""
+    def test_native_reads_reflect_edits_to_referenced_annotation(self):
+        converted_areas = []
+
+        class Area:
+            def __init__(self, value):
+                self.value = value
+
+            def __float__(self):
+                converted_areas.append(self.value)
+                return self.value
+
+        dataset = _eval.Dataset()
+        annotation = {"id": 1, "area": Area(10.0)}
+        dataset.append_ref(1, 1, annotation)
+
+        assert len(dataset.get_cpp_annotations(1, 1)) == 1
+        annotation["area"] = Area(20.0)
+        assert len(dataset.get_cpp_instances([1], [1], True)[0][0]) == 1
+        assert converted_areas == [10.0, 20.0]
+
+    def test_native_reads_include_appended_annotations(self):
+        """Native reads include annotations appended after a previous read."""
         dataset = _eval.Dataset()
         dataset.append_ref(1, 1, {"id": 1, "area": 10.0, "iscrowd": 0})
         assert len(dataset.get_cpp_annotations(1, 1)) == 1

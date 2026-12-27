@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
-#include <memory>
 #include <numeric>
 #include <type_traits>
 
@@ -23,7 +22,6 @@ namespace COCOeval {
 LightweightDataset::LightweightDataset(LightweightDataset&& other) noexcept {
         std::lock_guard<std::mutex> guard(other.mutex);
         annotation_refs = std::move(other.annotation_refs);
-        cpp_cache = std::move(other.cpp_cache);
         ++other.replacement_epoch;
 }
 
@@ -34,7 +32,6 @@ void LightweightDataset::append_ref(const ObjectId& img_id,
         const ObjectIdPair key{img_id.value, cat_id.value};
         std::lock_guard<std::mutex> guard(mutex);
         annotation_refs[key].emplace_back(std::move(ann_ref));
-        cpp_cache.erase(key);
 }
 
 // Store a whole annotation sequence in one call.
@@ -89,14 +86,12 @@ py::set LightweightDataset::append_batch(const py::sequence& annotations,
         return pairs;
 }
 
-// Remove all stored references and clear cache
+// Remove all stored references
 void LightweightDataset::clean() {
         AnnotationRefs discarded_annotation_refs;
-        CppCache discarded_cpp_cache;
         {
                 std::lock_guard<std::mutex> guard(mutex);
                 annotation_refs.swap(discarded_annotation_refs);
-                cpp_cache.swap(discarded_cpp_cache);
                 ++replacement_epoch;
         }
 }
@@ -166,11 +161,9 @@ void LightweightDataset::load_tuple(py::tuple pickle_data) {
                 replacement_annotation_refs[key] = std::move(annotations);
         }
 
-        CppCache discarded_cpp_cache;
         {
                 std::lock_guard<std::mutex> guard(mutex);
                 annotation_refs.swap(replacement_annotation_refs);
-                cpp_cache.swap(discarded_cpp_cache);
                 ++replacement_epoch;
         }
 }
@@ -390,7 +383,8 @@ InstanceAnnotation LightweightDataset::parse_py_annotation(
         return InstanceAnnotation(id, score, area, is_crowd, ignore, lvis_mark);
 }
 
-// Get C++ annotation objects with caching for performance
+// Convert the current Python annotations on every read so external edits are
+// visible even when the Dataset containers have not changed.
 std::vector<InstanceAnnotation> LightweightDataset::get_cpp_annotations(
     const ObjectId& img_id, const ObjectId& cat_id) const {
         const ObjectIdPair key(img_id.value, cat_id.value);
@@ -398,25 +392,15 @@ std::vector<InstanceAnnotation> LightweightDataset::get_cpp_annotations(
         constexpr int kMaxAttempts = 8;
         for (int attempt = 1;; ++attempt) {
                 std::vector<py::object> annotations;
-                uint64_t snapshot_epoch = 0;
-                CppCacheEntry cached;
+                uint64_t snapshot_epoch;
                 {
                         std::lock_guard<std::mutex> guard(mutex);
-                        auto cache_it = cpp_cache.find(key);
-                        if (cache_it != cpp_cache.end()) {
-                                cached = cache_it->second;
-                        } else {
-                                auto annotation_it = annotation_refs.find(key);
-                                if (annotation_it == annotation_refs.end()) {
-                                        return {};
-                                }
-                                annotations = annotation_it->second;
-                                snapshot_epoch = replacement_epoch;
+                        auto it = annotation_refs.find(key);
+                        if (it == annotation_refs.end()) {
+                                return {};
                         }
-                }
-                if (cached) {
-                        // Clone the payload after releasing the mutex.
-                        return *cached;
+                        annotations = it->second;
+                        snapshot_epoch = replacement_epoch;
                 }
 
                 std::vector<InstanceAnnotation> parsed_annotations;
@@ -426,38 +410,19 @@ std::vector<InstanceAnnotation> LightweightDataset::get_cpp_annotations(
                             parse_py_annotation(annotation));
                 }
 
-                // Conversion can run arbitrary Python hooks. Only publish its
-                // result when no writer has replaced its source annotations.
+                // Conversion can run Python hooks that modify the Dataset.
+                // Bound retries so a callback that keeps writing cannot starve
+                // the reader.
                 {
                         std::lock_guard<std::mutex> guard(mutex);
-                        auto cache_it = cpp_cache.find(key);
-                        if (cache_it != cpp_cache.end()) {
-                                cached = cache_it->second;
-                        } else if (snapshot_epoch == replacement_epoch &&
-                                   annotation_refs.at(key).size() ==
-                                       annotations.size()) {
-                                cached = std::make_shared<
-                                    const std::vector<InstanceAnnotation>>(
-                                    std::move(parsed_annotations));
-                                cpp_cache.emplace(key, cached);
+                        if (attempt == kMaxAttempts ||
+                            (snapshot_epoch == replacement_epoch &&
+                             annotation_refs.at(key).size() ==
+                                 annotations.size())) {
+                                return parsed_annotations;
                         }
                 }
-                if (cached) {
-                        return *cached;
-                }
-                if (attempt == kMaxAttempts) {
-                        // Return the parsed snapshot without caching it.
-                        return parsed_annotations;
-                }
         }
-}
-
-// Clear cache entry for specific (img_id, cat_id) to free memory
-void LightweightDataset::clear_cache_entry(const ObjectId& img_id,
-                                           const ObjectId& cat_id) const {
-        const ObjectIdPair key(img_id.value, cat_id.value);
-        std::lock_guard<std::mutex> guard(mutex);
-        cpp_cache.erase(key);
 }
 
 // Get all C++ annotation objects for provided img_ids and cat_ids
