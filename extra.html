@@ -638,10 +638,10 @@ percentages. Rows with a zero total remain zero. Default is False.</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>Plotly Scatter object representing the annotation polygon.</p>
+<dd class="field-even"><p>The annotation trace, or None if a keypoint annotation has no drawable geometry.</p>
 </dd>
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
-<dd class="field-odd"><p>go.Scatter</p>
+<dd class="field-odd"><p>Optional[go.Scatter]</p>
 </dd>
 </dl>
 </dd></dl>
@@ -717,7 +717,7 @@ percentages. Rows with a zero total remain zero. Default is False.</p></li>
 <li><p><strong>cocoGt</strong> (<a class="reference internal" href="coco.html#faster_coco_eval.core.COCO" title="faster_coco_eval.core.COCO"><em>COCO</em></a>) – COCO object containing ground truth data.</p></li>
 <li><p><strong>image_id</strong> (<em>int</em>) – Image id to display.</p></li>
 <li><p><strong>ann_ids</strong> (<em>List</em><em>[</em><em>int</em><em>]</em><em>, </em><em>optional</em>) – List of annotation ids to show. Default is None (show all).</p></li>
-<li><p><strong>iouType</strong> (<em>str</em><em>, </em><em>optional</em>) – Type of the annotation, one of ‘bbox’ or ‘segm’. Default is “bbox”.</p></li>
+<li><p><strong>iouType</strong> (<em>str</em><em>, </em><em>optional</em>) – Type of the annotation, one of ‘bbox’, ‘segm’, or ‘keypoints’. Default is “bbox”.</p></li>
 <li><p><strong>data_folder</strong> (<em>str</em><em>, </em><em>optional</em>) – Folder containing the images. Default is None.</p></li>
 <li><p><strong>return_fig</strong> (<em>bool</em><em>, </em><em>optional</em>) – Return the figure object instead of displaying it. Default is False.</p></li>
 </ul>
