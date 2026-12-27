@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from faster_coco_eval import COCO, COCOeval_faster
+from faster_coco_eval import COCO, COCOeval_faster, mask
 from faster_coco_eval.core.faster_eval_api import COCOeval
 
 
@@ -52,6 +52,37 @@ def test_coco_loaders_reject_non_integer_ids(loader_name: str) -> None:
 
     with pytest.raises(TypeError, match="ids must"):
         getattr(coco, loader_name)(["not-an-integer"])
+
+
+@pytest.mark.parametrize("use_deepcopy", [False, True])
+def test_load_res_can_reuse_mask_predictions(use_deepcopy: bool) -> None:
+    """A second load must still use mask area, not bounding box area."""
+    coco = COCO(_dataset(), use_deepcopy=use_deepcopy)
+    rle = mask.encode(np.eye(10, dtype=np.uint8, order="F"))
+    predictions = [{"image_id": 1, "category_id": 1, "score": 0.9, "segmentation": rle}]
+
+    for _ in range(2):
+        result = coco.loadRes(predictions).anns[1]
+        assert result["area"] == 10
+        np.testing.assert_array_equal(result["bbox"], [0, 0, 10, 10])
+        assert (result["segmentation"] is not rle) == use_deepcopy
+
+    assert set(predictions[0]) == {"image_id", "category_id", "score", "segmentation"}
+
+
+def test_load_res_filter_does_not_renumber_previous_results() -> None:
+    """A confidence sweep must keep the original result index consistent."""
+    coco = COCO(_dataset())
+    predictions = [{"image_id": 1, "category_id": 1, "bbox": [0, 0, 2, 2], "score": s} for s in (0.2, 0.9)]
+
+    unfiltered = coco.loadRes(predictions)
+    filtered = coco.loadRes(predictions, min_score=0.5)
+
+    assert filtered.getAnnIds() == [1]
+    assert filtered.anns[1]["score"] == 0.9
+    assert unfiltered.getAnnIds() == [1, 2]
+    assert unfiltered.anns[2]["id"] == 2
+    assert "id" not in predictions[1]
 
 
 def test_to_dict_separate_fn_does_not_mutate_indexed_annotations() -> None:
