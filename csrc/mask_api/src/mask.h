@@ -140,11 +140,11 @@ std::variant<pybind11::dict, py::object> segmToRle(const py::object& pyobj,
 std::vector<py::dict> processRleToBoundary(const std::vector<RLE>& rles,
                                            const double& dilation_ratio,
                                            const size_t& cpu_count);
-void calculateRleForAllAnnotations(
-    const std::vector<py::dict>& anns,
-    const std::unordered_map<uint64_t, std::tuple<uint64_t, uint64_t>>&
-        image_info,
-    const bool& compute_rle, const bool& compute_boundary,
-    const double& dilation_ratio, const size_t& cpu_count);
+void calculateRleForAllAnnotations(const std::vector<py::dict>& anns,
+                                   const py::dict& image_info,
+                                   const bool& compute_rle,
+                                   const bool& compute_boundary,
+                                   const double& dilation_ratio,
+                                   const size_t& cpu_count);
 }  // namespace Mask
 }  // namespace mask_api

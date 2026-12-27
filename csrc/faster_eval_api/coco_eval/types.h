@@ -2,16 +2,21 @@
 
 #include <pybind11/pybind11.h>
 
+#include <cmath>
 #include <cstdint>
+#include <string>
+#include <variant>
 #include <vector>
 
 namespace coco_eval {
 namespace COCOeval {
 
-// Image or category id. Ids come from Python as ints of up to 64 bits (or as
-// integral floats); passing them through double would merge ids above 2**53.
+// Signed and unsigned integers share an alternative wherever their ranges
+// overlap. Strings and fractional floats have separate alternatives.
+using ObjectIdValue = std::variant<int64_t, uint64_t, double, std::string>;
+
 struct ObjectId {
-        int64_t value;
+        ObjectIdValue value;
 };
 
 // Annotation data for a single object instance in an image
@@ -51,23 +56,81 @@ namespace pybind11 {
 namespace detail {
 template <>
 struct type_caster<coco_eval::COCOeval::ObjectId> {
-        PYBIND11_TYPE_CASTER(coco_eval::COCOeval::ObjectId, const_name("int"));
+        using ObjectId = coco_eval::COCOeval::ObjectId;
+
+        PYBIND11_TYPE_CASTER(ObjectId, const_name("int | float | str"));
 
         bool load(handle src, bool) {
-                if (!PyFloat_Check(src.ptr()) && !PyIndex_Check(src.ptr())) {
-                        return false;
+                if (PyUnicode_Check(src.ptr())) {
+                        value.value = src.cast<std::string>();
+                        return true;
                 }
-                object number =
-                    reinterpret_steal<object>(PyNumber_Long(src.ptr()));
+
+                object number;
+                if (PyIndex_Check(src.ptr())) {
+                        number = reinterpret_steal<object>(
+                            PyNumber_Index(src.ptr()));
+                } else if (PyNumber_Check(src.ptr()) &&
+                           !PyComplex_Check(src.ptr())) {
+                        auto floating = reinterpret_steal<object>(
+                            PyNumber_Float(src.ptr()));
+                        if (!floating) {
+                                PyErr_Clear();
+                                return false;
+                        }
+                        const double as_double =
+                            PyFloat_AS_DOUBLE(floating.ptr());
+                        if (!std::isfinite(as_double)) return false;
+                        if (!PyFloat_Check(src.ptr()) &&
+                            PyObject_RichCompareBool(src.ptr(), floating.ptr(),
+                                                     Py_EQ) != 1) {
+                                PyErr_Clear();
+                                return false;
+                        }
+                        if (std::trunc(as_double) != as_double ||
+                            as_double < -std::ldexp(1.0, 63) ||
+                            as_double >= std::ldexp(1.0, 64)) {
+                                value.value = as_double;
+                                return true;
+                        }
+                        // Follow Python equality for e.g. 42 and 42.0.
+                        number = reinterpret_steal<object>(
+                            PyLong_FromDouble(as_double));
+                }
+
                 if (!number) {
                         PyErr_Clear();
                         return false;
                 }
-                // Ids from 2**63 up wrap to negative values, so both signed
-                // and unsigned 64-bit ids stay distinct.
-                value.value = static_cast<int64_t>(
-                    PyLong_AsUnsignedLongLongMask(number.ptr()));
-                return true;
+
+                int overflow = 0;
+                const auto signed_id =
+                    PyLong_AsLongLongAndOverflow(number.ptr(), &overflow);
+                if (overflow == 0) {
+                        value.value = static_cast<int64_t>(signed_id);
+                        return true;
+                }
+                if (overflow > 0) {
+                        const auto unsigned_id =
+                            PyLong_AsUnsignedLongLong(number.ptr());
+                        if (!PyErr_Occurred()) {
+                                value.value =
+                                    static_cast<uint64_t>(unsigned_id);
+                                return true;
+                        }
+                        PyErr_Clear();
+                }
+                return false;
+        }
+
+        static handle cast(const ObjectId& id, return_value_policy policy,
+                           handle parent) {
+                return std::visit(
+                    [&](const auto& value) {
+                            return pybind11::cast(value, policy, parent)
+                                .release();
+                    },
+                    id.value);
         }
 };
 }  // namespace detail

@@ -19,8 +19,10 @@ inline void hash_combine(std::size_t& seed, const T& v) {
         seed ^= hasher(v) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
 }
 
+using ObjectIdPair = std::pair<ObjectIdValue, ObjectIdValue>;
+
 struct hash_pair {
-        std::size_t operator()(const std::pair<int64_t, int64_t>& p) const {
+        std::size_t operator()(const ObjectIdPair& p) const {
                 std::size_t h = 0;
                 hash_combine(h, p.first);
                 hash_combine(h, p.second);
@@ -36,7 +38,8 @@ class LightweightDataset {
         }
 
         // Store reference to annotation instead of copying data
-        void append_ref(ObjectId img_id, ObjectId cat_id, py::object ann_ref);
+        void append_ref(const ObjectId& img_id, const ObjectId& cat_id,
+                        py::object ann_ref);
 
         // Store a whole annotation sequence in one call, returning the set of
         // (image_id, category_id) tuples encountered. Set skip_dropped to skip
@@ -57,14 +60,16 @@ class LightweightDataset {
         void load_tuple(py::tuple pickle_data);
 
         // Get all Python dict annotations for a given image/category pair
-        std::vector<py::dict> get(ObjectId img_id, ObjectId cat_id);
+        std::vector<py::dict> get(const ObjectId& img_id,
+                                  const ObjectId& cat_id);
 
         // Get C++ annotation objects with caching for performance
         const std::vector<InstanceAnnotation>& get_cpp_annotations(
-            ObjectId img_id, ObjectId cat_id) const;
+            const ObjectId& img_id, const ObjectId& cat_id) const;
 
         // Clear cache entry for specific (img_id, cat_id) to free memory
-        void clear_cache_entry(ObjectId img_id, ObjectId cat_id) const;
+        void clear_cache_entry(const ObjectId& img_id,
+                               const ObjectId& cat_id) const;
 
         // Get all C++ annotation objects for provided img_ids and cat_ids
         std::vector<std::vector<std::vector<InstanceAnnotation>>>
@@ -79,18 +84,18 @@ class LightweightDataset {
 
         // Legacy compatibility - same as append_ref but with different
         // signature
-        void append(ObjectId img_id, ObjectId cat_id, const py::dict& ann) {
+        void append(const ObjectId& img_id, const ObjectId& cat_id,
+                    const py::dict& ann) {
                 append_ref(img_id, cat_id, py::cast<py::object>(ann));
         }
 
        private:
         // Lightweight storage: only references to Python objects
-        std::unordered_map<std::pair<int64_t, int64_t>, std::vector<py::object>,
-                           hash_pair>
+        std::unordered_map<ObjectIdPair, std::vector<py::object>, hash_pair>
             annotation_refs;
 
         // Cache for frequently accessed InstanceAnnotation objects
-        mutable std::unordered_map<std::pair<int64_t, int64_t>,
+        mutable std::unordered_map<ObjectIdPair,
                                    std::vector<InstanceAnnotation>, hash_pair>
             cpp_cache;
 

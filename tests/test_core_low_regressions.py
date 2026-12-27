@@ -44,7 +44,7 @@ def test_coco_accepts_pathlib_paths_for_annotations_and_results(tmp_path: Path) 
     assert results.getAnnIds() == [1]
 
 
-@pytest.mark.parametrize("loader_name", ["loadAnns", "loadCats", "loadImgs"])
+@pytest.mark.parametrize("loader_name", ["loadAnns", "loadCats"])
 def test_coco_loaders_reject_non_integer_ids(loader_name: str) -> None:
     """Unsupported scalar or iterable IDs must fail with a useful type
     error."""

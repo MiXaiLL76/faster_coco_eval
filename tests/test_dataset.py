@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Exercise native dataset and evaluator bindings."""
 
+import pickle
 import unittest
 from types import SimpleNamespace
 
@@ -141,6 +142,34 @@ class TestBaseCoco(unittest.TestCase):
             retrieved = new_dataset.get(img_id, cat_id)
             self.assertEqual(len(retrieved), 1)
             self.assertEqual(retrieved[0], expected_ann)
+
+    def test_mixed_ids_survive_native_lookups_and_serialization(self):
+        dataset = _C.Dataset()
+        ids = [-1, 2**64 - 1, 2**63 - 1, 2**63, 1, "1", "изображение", 1.25, 1.75]
+        anns = [{"id": index, "image_id": key, "category_id": key} for index, key in enumerate(ids, 1)]
+
+        self.assertEqual(dataset.append_batch(anns, False), {(key, key) for key in ids})
+        self.assertEqual(len(dataset), len(ids))
+        restored = pickle.loads(pickle.dumps(dataset))
+        self.assertEqual(
+            {(img_id, cat_id) for img_id, cat_id, _ in restored.make_tuple()[1]}, {(key, key) for key in ids}
+        )
+        for key, ann in zip(ids, anns):
+            self.assertEqual(restored.get(key, key), [ann])
+        self.assertEqual(restored.get(np.float64(1.0), np.float32(1.0)), [anns[4]])
+
+    def test_legacy_float_keys_can_be_loaded(self):
+        dataset = _C.Dataset()
+        ann = {"id": 1}
+        dataset.load_tuple((1, [(-42.0, 3.0, [ann])]))
+        self.assertEqual(dataset.get(-42, 3), [ann])
+
+    @parameterized.expand([(2**64,), (-(2**63) - 1,), (float("nan"),), (float("inf"),)])
+    def test_invalid_ids_raise_instead_of_aliasing(self, key):
+        dataset = _C.Dataset()
+        with self.assertRaises(TypeError):
+            dataset.append(key, 1, {"id": 1})
+        self.assertEqual(len(dataset), 0)
 
     def test_flexible_type_handling(self):
         """Test that parseInstanceAnnotation handles different data types

@@ -232,6 +232,91 @@ def test_evaluate_keeps_image_ids_that_float64_cannot_separate(first_id: int):
     assert evaluator.stats[0] == 0.0
 
 
+@pytest.mark.parametrize("iou_type", ["bbox", "segm"])
+@pytest.mark.parametrize("separate_eval", [False, True])
+def test_mixed_image_ids_keep_their_own_annotations(iou_type, separate_eval):
+    """Match only the detection on the same image, including in the mask path."""
+    img_ids = ["1", "изображение", 1, 1.25, 1.75, -1, 2**64 - 1, 2**63 - 1, 2**63]
+    cat_id = 2**63 + 1
+    bbox = [0, 0, 10, 10]
+    segmentation = [[0, 0, 0, 10, 10, 10, 10, 0]]
+    gt = COCO({
+        "images": [{"id": key, "width": 20, "height": 20} for key in img_ids],
+        "categories": [{"id": cat_id, "name": "object"}],
+        "annotations": [
+            {
+                "id": index,
+                "image_id": key,
+                "category_id": cat_id,
+                "bbox": bbox,
+                "segmentation": segmentation,
+                "area": 100,
+                "iscrowd": 0,
+            }
+            for index, key in enumerate(img_ids, 1)
+        ],
+    })
+    assert gt.loadImgs("1")[0]["id"] == "1"
+    assert gt.getImgIds(imgIds="изображение") == ["изображение"]
+    assert gt.getAnnIds(imgIds="изображение") == [2]
+    assert gt.getAnns(imgIds="изображение") == [gt.anns[2]]
+    assert gt.loadImgs(1.75)[0]["id"] == 1.75
+
+    dt = gt.loadRes([{"image_id": key, "category_id": cat_id, "bbox": bbox, "score": 1.0} for key in img_ids])
+    evaluator = COCOeval_faster(gt, dt, iouType=iou_type, separate_eval=separate_eval)
+    evaluator.params.imgIds += [1.0, np.uint64(2**63)]
+    evaluator.evaluate()
+    evaluator.accumulate()
+    evaluator.summarize()
+
+    assert evaluator.params.imgIds == sorted(img_ids, key=lambda key: (isinstance(key, str), key))
+    assert set(evaluator.ious) == {(key, cat_id) for key in img_ids}
+    assert evaluator.stats[0] == pytest.approx(1.0)
+    for ious in evaluator.ious.values():
+        np.testing.assert_array_equal(ious, [[1.0]])
+
+
+def test_legacy_numeric_string_image_ids_resolve_without_overriding_exact_ids():
+    bbox = [0, 0, 10, 10]
+    gt = COCO({
+        "images": [{"id": "001"}, {"id": 2}, {"id": "2"}],
+        "categories": [{"id": 1, "name": "object"}],
+        "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": bbox, "area": 100}],
+    })
+    assert gt.loadImgs(1)[0]["id"] == "001"
+    assert gt.getAnns(imgIds=1)[0]["image_id"] == "001"
+    assert gt.loadImgs(2)[0]["id"] == 2
+    assert gt.loadImgs("2")[0]["id"] == "2"
+
+    dt = gt.loadRes([{"image_id": 1, "category_id": 1, "bbox": bbox, "score": 1.0}])
+    evaluator = COCOeval_faster(gt, dt, iouType="bbox")
+    evaluator.params.imgIds = [1]
+    evaluator.evaluate()
+    evaluator.accumulate()
+    evaluator.summarize()
+    assert evaluator.params.imgIds == ["001"]
+    assert evaluator.stats[0] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("use_cats", [False, True])
+def test_evaluate_preserves_category_ids_across_signed_and_unsigned_ranges(use_cats):
+    cat_ids = [-1, 2**64 - 1]
+    bbox = [0, 0, 10, 10]
+    gt = COCO({
+        "images": [{"id": 1}],
+        "categories": [{"id": key, "name": str(key)} for key in cat_ids],
+        "annotations": [{"id": 1, "image_id": 1, "category_id": cat_ids[0], "bbox": bbox, "area": 100}],
+    })
+    dt = gt.loadRes([{"image_id": 1, "category_id": cat_ids[1], "bbox": bbox, "score": 1.0}])
+    evaluator = COCOeval_faster(gt, dt, iouType="bbox")
+    evaluator.params.useCats = use_cats
+    evaluator.evaluate()
+    evaluator.accumulate()
+    evaluator.summarize()
+    assert evaluator.params.catIds == cat_ids
+    assert evaluator.stats[0] == pytest.approx(0.0 if use_cats else 1.0)
+
+
 def test_evaluate_rle_iou_worker_cap_two_overlaps_real_iou_results(monkeypatch: pytest.MonkeyPatch):
     """Two RLE IoUs should overlap and retain the serial evaluator's values."""
     expected_concurrent_pairs = 2
