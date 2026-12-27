@@ -235,7 +235,7 @@ def test_evaluate_keeps_image_ids_that_float64_cannot_separate(first_id: int):
 @pytest.mark.parametrize("iou_type", ["bbox", "segm"])
 @pytest.mark.parametrize("separate_eval", [False, True])
 def test_mixed_image_ids_keep_their_own_annotations(iou_type, separate_eval):
-    """Match only the detection on the same image, including in the mask path."""
+    """Keep bbox and mask matches on the same image."""
     img_ids = ["1", "изображение", 1, 1.25, 1.75, -1, 2**64 - 1, 2**63 - 1, 2**63]
     cat_id = 2**63 + 1
     bbox = [0, 0, 10, 10]
