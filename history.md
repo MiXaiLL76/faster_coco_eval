@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [x] Keep evaluation fields (`ignore`, `rle`, `boundary`, `drop`, and `lvis_mark`) local to each evaluator. These fields are no longer written to the source COCO annotations during preparation.
 - [x] Fix a segfault when an annotation field is removed during native conversion on both GIL-enabled and free-threaded CPython.
 - [x] **breaking change**: Support Python 3.10 and later only.
 - [x] Restore IEEE floating-point semantics by removing compiler fast-math assumptions; numerical edge cases involving non-finite values or signed zero may change.

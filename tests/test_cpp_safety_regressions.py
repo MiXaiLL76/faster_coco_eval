@@ -7,6 +7,7 @@ import sys
 import sysconfig
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from types import SimpleNamespace
 
 import faster_coco_eval.faster_eval_api_cpp as _eval
@@ -259,6 +260,64 @@ def _exercise_concurrent_evaluator_and_mask_operations():
 
     assert results[:2] == [(10, 101, 1, 4, 3)] * 2
     assert results[2:] == [[[0.0, 0.0, 2.0, 2.0]]] * 2
+
+
+@pytest.fixture
+def shared_coco():
+    annotations = [
+        {
+            "id": index,
+            "image_id": 1,
+            "category_id": 1,
+            "bbox": [x, 0, 4, 4],
+            "segmentation": [[x, 0, x + 4, 0, x + 4, 4, x, 4]],
+            "area": 16,
+            "iscrowd": 0,
+            "keypoints": [x + 2, 2, 2] if index == 1 else [0, 0, 0],
+            "num_keypoints": int(index == 1),
+        }
+        for index, x in enumerate((0, 8), start=1)
+    ]
+    coco_gt = COCO({
+        "images": [{"id": 1, "height": 16, "width": 16}],
+        "categories": [{"id": 1, "name": "object"}],
+        "annotations": annotations,
+    })
+    coco_dt = coco_gt.loadRes([
+        {"image_id": 1, "category_id": 1, "bbox": [8, 0, 4, 4], "keypoints": [2, 2, 2], "score": 1.0}
+    ])
+    return coco_gt, coco_dt
+
+
+def test_parallel_evaluators_with_shared_coco_match_sequential_results(shared_coco):
+    barrier = threading.Barrier(2)
+
+    class SynchronizedEvaluator(COCOeval_faster):
+        def _prepare(self):
+            super()._prepare()
+            barrier.wait(timeout=60)
+
+    def evaluate(evaluator_type, iou_type):
+        evaluator = evaluator_type(*shared_coco, iouType=iou_type, kpt_oks_sigmas=[0.1])
+        evaluator.evaluate()
+        evaluator.accumulate()
+        return evaluator.eval["precision"], evaluator.eval["recall"]
+
+    iou_types = ("bbox", "keypoints")
+    expected = [evaluate(COCOeval_faster, iou_type) for iou_type in iou_types]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(evaluate, SynchronizedEvaluator, iou_type) for iou_type in iou_types]
+        for future, (precision, recall) in zip(futures, expected):
+            actual_precision, actual_recall = future.result()
+            np.testing.assert_array_equal(actual_precision, precision)
+            np.testing.assert_array_equal(actual_recall, recall)
+
+
+@pytest.mark.parametrize("iou_type", ["bbox", "keypoints", "segm", "boundary"])
+def test_evaluate_preserves_source_annotations(shared_coco, iou_type):
+    original_annotations = [deepcopy(coco.anns) for coco in shared_coco]
+    COCOeval_faster(*shared_coco, iouType=iou_type, kpt_oks_sigmas=[0.1]).evaluate()
+    assert [coco.anns for coco in shared_coco] == original_annotations
 
 
 def _populated_dataset(pairs: int = 64):
