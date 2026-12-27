@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- [x] Apply the LVIS detection limit per image before category filtering. The default is now `maxDets=[300]`; scores may change on crowded images.
 - [x] **breaking change**: Support Python 3.10 and later only.
 - [x] Restore IEEE floating-point semantics by removing compiler fast-math assumptions; numerical edge cases involving non-finite values or signed zero may change.
 - [x] Include runtime requirements and project metadata in source distributions; missing requirement files now fail loudly during packaging.
