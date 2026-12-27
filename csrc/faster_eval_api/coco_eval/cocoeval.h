@@ -64,7 +64,7 @@ std::vector<ImageEvaluation> EvaluateImages(
     int max_detections, const std::vector<double>& iou_thresholds,
     const ImageCategoryInstances<std::vector<double>>& image_category_ious,
     const LightweightDataset& gt_dataset, const LightweightDataset& dt_dataset,
-    const std::vector<double>& img_ids, const std::vector<double>& cat_ids,
+    const std::vector<ObjectId>& img_ids, const std::vector<ObjectId>& cat_ids,
     bool useCats);
 
 // C++ implementation of COCOeval.accumulate(), which generates precision
@@ -79,7 +79,7 @@ py::dict EvaluateAccumulate(
     const py::object& params,
     const ImageCategoryInstances<std::vector<double>>& image_category_ious,
     const LightweightDataset& gt_dataset, const LightweightDataset& dt_dataset,
-    const std::vector<double>& img_ids, const std::vector<double>& cat_ids,
+    const std::vector<ObjectId>& img_ids, const std::vector<ObjectId>& cat_ids,
     bool useCats);
 
 long double calc_auc(const std::vector<long double>& recall_list,

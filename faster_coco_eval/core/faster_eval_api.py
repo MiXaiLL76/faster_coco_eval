@@ -14,6 +14,7 @@ import numpy as np
 
 import faster_coco_eval.faster_eval_api_cpp as _C
 from faster_coco_eval.core.cocoeval import COCOeval as COCOevalBase
+from faster_coco_eval.core.cocoeval import _sorted_unique_ids
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +64,9 @@ class COCOeval_faster(COCOevalBase):
 
         self.print_function(f"Evaluate annotation type *{p.iouType}*")
 
-        p.imgIds = list(np.unique(p.imgIds))
+        p.imgIds = _sorted_unique_ids(self.cocoGt._resolve_image_ids(p.imgIds))
         if p.useCats:
-            p.catIds = list(np.unique(p.catIds))
+            p.catIds = _sorted_unique_ids(p.catIds)
         p.maxDets = sorted(p.maxDets)
         self.params = p
 

@@ -25,7 +25,7 @@ except ImportError:
 from ..core import COCO
 from .utils import convert_ann_rle_to_poly
 
-showAnnsiouTypeT = Literal["segm", "bbox"]
+showAnnsiouTypeT = Literal["segm", "bbox", "keypoints"]
 
 
 def _check_dependencies(*deps):
@@ -59,7 +59,7 @@ def generate_ann_polygon(
     text: str | None = None,
     legendgroup: str | None = None,
     category_id_to_skeleton: dict | None = None,
-) -> "go.Scatter":
+) -> Optional["go.Scatter"]:
     """Generate annotation polygon for plotly.
 
     Args:
@@ -71,7 +71,7 @@ def generate_ann_polygon(
         category_id_to_skeleton (dict, optional): Dictionary mapping category_id to skeleton (for keypoints). Default is None.
 
     Returns:
-        go.Scatter: Plotly Scatter object representing the annotation polygon.
+        Optional[go.Scatter]: The annotation trace, or None if a keypoint annotation has no drawable geometry.
     """  # noqa: E501
     _check_dependencies("plotly")
 
@@ -92,23 +92,24 @@ def generate_ann_polygon(
                 all_x += points[:, 0].tolist() + [None]
                 all_y += points[:, 1].tolist() + [None]
     elif iouType == "keypoints":
-        skeleton = category_id_to_skeleton.get(ann.get("category_id"))
+        skeleton = (category_id_to_skeleton or {}).get(ann.get("category_id"))
         keypoints = ann.get("keypoints")
 
-        if (skeleton is None) or (keypoints is None):
-            return
-
-        xyz = np.array(keypoints).reshape(-1, 3)
-        ready_bones = {i: True for i in range(xyz.shape[0])}
-        for p1, p2 in skeleton:
-            if ready_bones.get(p1 - 1, False) and ready_bones.get(p2 - 1, False):
-                all_x += [xyz[int(p1 - 1), 0], xyz[int(p2 - 1), 0], None]
-                all_y += [xyz[int(p1 - 1), 1], xyz[int(p2 - 1), 1], None]
+        if skeleton is not None and keypoints is not None:
+            xyz = np.array(keypoints).reshape(-1, 3)
+            labeled = {i for i, v in enumerate(xyz[:, 2], start=1) if v > 0}
+            for p1, p2 in skeleton:
+                if p1 in labeled and p2 in labeled:
+                    all_x += [xyz[int(p1) - 1, 0], xyz[int(p2) - 1, 0], None]
+                    all_y += [xyz[int(p1) - 1, 1], xyz[int(p2) - 1, 1], None]
 
         if ann.get("bbox"):
             x1, y1, w, h = ann.get("bbox")
             all_x += [x1, x1 + w, x1 + w, x1, x1, None]
             all_y += [y1, y1, y1 + h, y1 + h, y1, None]
+
+        if not all_x:
+            return None
 
     else:
         raise ValueError()
@@ -118,7 +119,7 @@ def generate_ann_polygon(
         y=all_y,
         name="",
         text=text,
-        hovertemplate="{text}<extra></extra>",
+        hovertemplate="%{text}<extra></extra>",
         mode="lines",
         legendgroup=legendgroup,
         legendgrouptitle_text=legendgroup,
@@ -671,7 +672,7 @@ def show_anns(
         cocoGt (COCO): COCO object containing ground truth data.
         image_id (int): Image id to display.
         ann_ids (List[int], optional): List of annotation ids to show. Default is None (show all).
-        iouType (str, optional): Type of the annotation, one of 'bbox' or 'segm'. Default is "bbox".
+        iouType (str, optional): Type of the annotation, one of 'bbox', 'segm', or 'keypoints'. Default is "bbox".
         data_folder (str, optional): Folder containing the images. Default is None.
         return_fig (bool, optional): Return the figure object instead of displaying it. Default is False.
 
