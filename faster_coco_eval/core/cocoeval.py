@@ -2,6 +2,7 @@
 # Modified work Copyright (c) 2024 MiXaiLL76
 
 import logging
+import math
 import os
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -155,6 +156,8 @@ class COCOeval:
             for img_id in p.imgIds:
                 detections = self.cocoDt.img_ann_map.get(img_id, ())
                 if len(detections) > max_dets:
+                    if any(math.isnan(dt["score"]) for dt in detections):
+                        raise ValueError("Detection scores must not be NaN.")
                     detections = sorted(detections, key=itemgetter("score"), reverse=True)[:max_dets]
                 dts.extend(detections)
             if cat_ids:
