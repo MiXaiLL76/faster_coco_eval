@@ -150,28 +150,22 @@ class Curves(ExtraEval):
                         gt_xyv = np.array(gt_ann["keypoints"]).reshape(-1, 3)
                         dt_xyv = np.array(dt_ann["keypoints"]).reshape(-1, 3)
 
-                        dt_ann["mae_keypoints"] = []
+                        dt_ann["mae_keypoints"] = [None] * len(category["keypoints"])
                         labeled_mae = []
                         for _id, kp_name in enumerate(category["keypoints"]):
-                            dt_ann["mae_keypoints"].append(
-                                np.mean(np.abs(np.subtract(gt_xyv[_id, :2], dt_xyv[_id, :2])))
-                            )
-
-                            # v=0 means the keypoint is not labeled and its x, y are placeholders
-                            if gt_xyv[_id, 2] == 0:
+                            if not gt_xyv[_id, 2] > 0:
                                 continue
-                            labeled_mae.append(dt_ann["mae_keypoints"][_id])
 
-                            if _curve["mae"].get(kp_name) is None:
-                                _curve["mae"][kp_name] = {
-                                    "all_mae": [],
-                                }
-
-                            _curve["mae"][kp_name]["all_mae"].append(dt_ann["mae_keypoints"][_id])
+                            mae = np.mean(np.abs(gt_xyv[_id, :2] - dt_xyv[_id, :2]))
+                            dt_ann["mae_keypoints"][_id] = mae
+                            labeled_mae.append(mae)
+                            _curve["mae"].setdefault(kp_name, {"all_mae": []})["all_mae"].append(mae)
 
                         if labeled_mae:
                             dt_ann["mae"] = np.mean(labeled_mae)
                             _curve["all_mae"].append(dt_ann["mae"])
+                        else:
+                            dt_ann.pop("mae", None)
 
                     else:
                         raise ValueError(f"not supported iouType {self.iouType} for CED")

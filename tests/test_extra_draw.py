@@ -95,15 +95,29 @@ class TestExtraDraw(unittest.TestCase):
         self.assertTrue(20 in result.x and 10 in result.y)
 
     def test_generate_ann_polygon_skips_unlabeled_keypoints(self):
-        ann = {"keypoints": [20, 20, 2, 30, 30, 2, 0, 0, 0], "category_id": 1}
+        ann = {"keypoints": [20, 20, 1, 30, 30, 2, 0, 0, 0], "category_id": 1}
         result = generate_ann_polygon(
             ann,
             (255, 0, 0, 0.5),
             iouType="keypoints",
-            category_id_to_skeleton={1: [(1, 2), (2, 3)]},
+            category_id_to_skeleton={1: [(1, 2), (2, 3), (2, 4), (0, 1)]},
         )
         self.assertEqual(list(result.x), [20, 30, None])
         self.assertEqual(list(result.y), [20, 30, None])
+
+    def test_show_anns_keypoints_uses_bbox_and_skips_empty_traces(self):
+        self.dummy_coco.cats[1].pop("skeleton")
+        self.dummy_coco.imgToAnns[1].insert(0, {"id": 2, "keypoints": [0, 0, 0], "category_id": 1})
+        fig = show_anns(self.dummy_coco, image_id=1, iouType="keypoints", return_fig=True)
+
+        self.assertEqual(len(fig.data), 2)
+        trace = fig.data[1]
+        self.assertEqual(list(trace.x), [10, 30, 30, 10, 10, None])
+        self.assertTrue(trace.showlegend)
+        self.assertIn("id=1", trace.text)
+        self.assertEqual(trace.hovertemplate, "%{text}<extra></extra>")
+        self.assertEqual(tuple(fig.layout.yaxis.range), (100, 0))
+        self.assertTrue(fig.to_json())
 
     def test_display_image(self):
         fig = display_image(self.dummy_coco, image_id=1, return_fig=True)
