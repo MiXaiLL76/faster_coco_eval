@@ -282,31 +282,37 @@ const AnnotationKeys& annotation_keys() {
 
 enum class DictLookupStatus { found, missing, error };
 
-// Borrowed lookup with an explicit absent-versus-error outcome.
+// Strong-reference lookup with an explicit absent-versus-error outcome.
 //
 // Annotation parsing remains best-effort, matching the previous per-field
 // exception handling. The status prevents a failed preferred crowd-key lookup
 // from being treated as absent and falling back to the legacy spelling.
 //
-// PyDict_GetItemWithError is a C-level slot read: it assumes annotations are
-// plain dicts (as produced from COCO/LVIS JSON) and does not honour a dict
-// subclass that overrides __getitem__/__missing__, unlike the previous
-// contains()+operator[] path.
+// The PyDict APIs read the underlying dict directly, bypassing dict subclass
+// overrides of __getitem__ and __missing__.
 struct DictLookup {
-        PyObject* value;
+        py::object value;
         DictLookupStatus status;
 };
 
 inline DictLookup dict_get(const py::dict& mapping, PyObject* key) {
+#if PY_VERSION_HEX >= 0x030D0000
+        PyObject* value = nullptr;
+        const int status = PyDict_GetItemRef(mapping.ptr(), key, &value);
+#else
         PyObject* value = PyDict_GetItemWithError(mapping.ptr(), key);
-        if (value != nullptr) {
-                return {value, DictLookupStatus::found};
+        Py_XINCREF(value);
+        const int status = value != nullptr ? 1 : (PyErr_Occurred() ? -1 : 0);
+#endif
+        if (status == 1) {
+                return {py::reinterpret_steal<py::object>(value),
+                        DictLookupStatus::found};
         }
-        if (value == nullptr && PyErr_Occurred()) {
+        if (status == -1) {
                 PyErr_Clear();
-                return {nullptr, DictLookupStatus::error};
+                return {py::object(), DictLookupStatus::error};
         }
-        return {nullptr, DictLookupStatus::missing};
+        return {py::object(), DictLookupStatus::missing};
 }
 
 }  // namespace
@@ -328,25 +334,25 @@ InstanceAnnotation LightweightDataset::parse_py_annotation(
         // Each field keeps its own try/catch so that one unconvertible value
         // leaves that field at its default without discarding the others.
         if (const DictLookup lookup = dict_get(ann_dict, keys.id);
-            lookup.value != nullptr) {
+            lookup.value) {
                 try {
-                        id = py::handle(lookup.value).cast<uint64_t>();
+                        id = lookup.value.cast<uint64_t>();
                 } catch (const std::exception&) {
                 }
         }
 
         if (const DictLookup lookup = dict_get(ann_dict, keys.score);
-            lookup.value != nullptr) {
+            lookup.value) {
                 try {
-                        score = py::handle(lookup.value).cast<double>();
+                        score = lookup.value.cast<double>();
                 } catch (const std::exception&) {
                 }
         }
 
         if (const DictLookup lookup = dict_get(ann_dict, keys.area);
-            lookup.value != nullptr) {
+            lookup.value) {
                 try {
-                        area = py::handle(lookup.value).cast<double>();
+                        area = lookup.value.cast<double>();
                 } catch (const std::exception&) {
                 }
         }
@@ -357,25 +363,25 @@ InstanceAnnotation LightweightDataset::parse_py_annotation(
         if (crowd_lookup.status == DictLookupStatus::missing) {
                 crowd_lookup = dict_get(ann_dict, keys.iscrowd);
         }
-        if (crowd_lookup.value != nullptr) {
+        if (crowd_lookup.value) {
                 try {
-                        is_crowd = py::handle(crowd_lookup.value).cast<bool>();
+                        is_crowd = crowd_lookup.value.cast<bool>();
                 } catch (const std::exception&) {
                 }
         }
 
         if (const DictLookup lookup = dict_get(ann_dict, keys.ignore);
-            lookup.value != nullptr) {
+            lookup.value) {
                 try {
-                        ignore = py::handle(lookup.value).cast<bool>();
+                        ignore = lookup.value.cast<bool>();
                 } catch (const std::exception&) {
                 }
         }
 
         if (const DictLookup lookup = dict_get(ann_dict, keys.lvis_mark);
-            lookup.value != nullptr) {
+            lookup.value) {
                 try {
-                        lvis_mark = py::handle(lookup.value).cast<bool>();
+                        lvis_mark = lookup.value.cast<bool>();
                 } catch (const std::exception&) {
                 }
         }

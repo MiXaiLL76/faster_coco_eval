@@ -3,6 +3,8 @@
 import math
 import multiprocessing
 import pickle
+import sys
+import sysconfig
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -384,6 +386,36 @@ def _exercise_writer_during_conversion():
         append_future.result()
 
 
+def _exercise_annotation_field_replacement():
+    """Keep values alive across field lookup and native conversion."""
+    assert not sys._is_gil_enabled()
+
+    class Area:
+        def __float__(self):
+            return 10.0
+
+    annotation = {"id": 1, "area": Area()}
+    dataset = _eval.Dataset()
+    dataset.append_ref(1, 1, annotation)
+    barrier = threading.Barrier(4)
+
+    def replace():
+        barrier.wait()
+        for _ in range(50_000):
+            annotation["area"] = Area()
+
+    def parse():
+        barrier.wait()
+        for _ in range(10_000):
+            dataset.clear_cache_entry(1, 1)
+            assert len(dataset.get_cpp_annotations(1, 1)) == 1
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(worker) for worker in (replace, replace, parse, parse)]
+        for future in futures:
+            future.result()
+
+
 def _exercise_unrelated_writer_during_conversion():
     """Appending another key from a conversion hook cannot starve this read."""
     dataset = _eval.Dataset()
@@ -441,6 +473,11 @@ class TestDatasetConcurrency:
     def test_writer_during_conversion_does_not_publish_stale_cache(self):
         """A cache miss retries when a writer changes its source snapshot."""
         _assert_completes_in_subprocess(_exercise_writer_during_conversion)
+
+    @pytest.mark.skipif(not sysconfig.get_config_var("Py_GIL_DISABLED"), reason="requires free-threaded CPython")
+    def test_concurrent_annotation_field_replacement(self):
+        """A concurrent dict update cannot free a field during conversion."""
+        _assert_completes_in_subprocess(_exercise_annotation_field_replacement)
 
     def test_unrelated_writer_does_not_invalidate_snapshot(self):
         """Cache publication depends only on changes to the requested key."""
