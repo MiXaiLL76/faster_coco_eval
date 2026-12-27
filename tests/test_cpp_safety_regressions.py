@@ -386,6 +386,31 @@ def _exercise_writer_during_conversion():
         append_future.result()
 
 
+def _exercise_annotation_field_removed_during_conversion():
+    """Keep a field alive when its conversion hook removes it."""
+    events = []
+    annotation = {"id": 1}
+
+    class Area:
+        def __float__(self):
+            events.append("float")
+            annotation.pop("area", None)
+            raise TypeError
+
+        def __del__(self):
+            events.append("del")
+
+    annotation["area"] = Area()
+    dataset = _eval.Dataset()
+    dataset.append_ref(1, 1, annotation)
+
+    assert len(dataset.get_cpp_annotations(1, 1)) == 1
+    assert "area" not in annotation
+    assert events[0] == "float"
+    assert events[-1] == "del"
+    assert events.count("del") == 1
+
+
 def _exercise_annotation_field_replacement():
     """Keep values alive across field lookup and native conversion."""
     assert not sys._is_gil_enabled()
@@ -473,6 +498,10 @@ class TestDatasetConcurrency:
     def test_writer_during_conversion_does_not_publish_stale_cache(self):
         """A cache miss retries when a writer changes its source snapshot."""
         _assert_completes_in_subprocess(_exercise_writer_during_conversion)
+
+    def test_annotation_field_removed_during_conversion(self):
+        """A conversion hook can remove its own field without crashing."""
+        _assert_completes_in_subprocess(_exercise_annotation_field_removed_during_conversion)
 
     @pytest.mark.skipif(not sysconfig.get_config_var("Py_GIL_DISABLED"), reason="requires free-threaded CPython")
     def test_concurrent_annotation_field_replacement(self):
