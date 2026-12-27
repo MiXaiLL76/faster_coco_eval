@@ -7,7 +7,9 @@ requires = [
     # with both numpy 1 and 2.
     "numpy>=2.0.0rc1",
     "Cython",
-    "pybind11>=2.12.0, <3",
+    # 3.0.0 is the first release supporting CPython 3.14 and 3.14t.
+    "pybind11>=2.13.0, <3; python_version<'3.14'",
+    "pybind11>=3.0.0, <4; python_version>='3.14'",
 ]
 build-backend = "setuptools.build_meta"
 

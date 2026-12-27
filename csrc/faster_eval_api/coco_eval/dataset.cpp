@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
+#include <memory>
 #include <numeric>
 #include <type_traits>
 
@@ -16,12 +18,23 @@ namespace coco_eval {
 
 namespace COCOeval {
 
+// Move construction: take the source's containers under its own lock, leaving
+// this object with a fresh, unlocked mutex of its own.
+LightweightDataset::LightweightDataset(LightweightDataset&& other) noexcept {
+        std::lock_guard<std::mutex> guard(other.mutex);
+        annotation_refs = std::move(other.annotation_refs);
+        cpp_cache = std::move(other.cpp_cache);
+        ++other.replacement_epoch;
+}
+
 // Store reference to annotation instead of copying data
 void LightweightDataset::append_ref(const ObjectId& img_id,
                                     const ObjectId& cat_id,
                                     py::object ann_ref) {
         const ObjectIdPair key{img_id.value, cat_id.value};
+        std::lock_guard<std::mutex> guard(mutex);
         annotation_refs[key].emplace_back(ann_ref);
+        cpp_cache.erase(key);
 }
 
 // Store a whole annotation sequence in one call.
@@ -64,10 +77,8 @@ py::set LightweightDataset::append_batch(const py::sequence& annotations,
                 const py::object img_obj = ann[image_key];
                 const py::object cat_obj = ann[category_key];
 
-                const ObjectIdPair key{img_obj.cast<ObjectId>().value,
-                                       cat_obj.cast<ObjectId>().value};
-                annotation_refs[key].emplace_back(
-                    py::reinterpret_borrow<py::object>(item));
+                append_ref(img_obj.cast<ObjectId>(), cat_obj.cast<ObjectId>(),
+                           py::reinterpret_borrow<py::object>(item));
 
                 // Carry the original id objects, not the narrowed int64 copies,
                 // so the caller's pair set stays identical to the Python
@@ -80,27 +91,35 @@ py::set LightweightDataset::append_batch(const py::sequence& annotations,
 
 // Remove all stored references and clear cache
 void LightweightDataset::clean() {
-        annotation_refs.clear();
-        cpp_cache.clear();
-
-        // Reclaim memory by swapping with empty containers
-        std::unordered_map<ObjectIdPair, std::vector<py::object>, hash_pair>()
-            .swap(annotation_refs);
-        std::unordered_map<ObjectIdPair, std::vector<InstanceAnnotation>,
-                           hash_pair>()
-            .swap(cpp_cache);
+        AnnotationRefs discarded_annotation_refs;
+        CppCache discarded_cpp_cache;
+        {
+                std::lock_guard<std::mutex> guard(mutex);
+                annotation_refs.swap(discarded_annotation_refs);
+                cpp_cache.swap(discarded_cpp_cache);
+                ++replacement_epoch;
+        }
 }
 
 // Get dataset size (number of (img_id, cat_id) pairs with annotations)
-size_t LightweightDataset::size() const { return annotation_refs.size(); }
+size_t LightweightDataset::size() const {
+        std::lock_guard<std::mutex> guard(mutex);
+        return annotation_refs.size();
+}
 
 // Serialize dataset contents to a tuple for pickle support
 py::tuple LightweightDataset::make_tuple() const {
+        AnnotationRefs annotations;
+        {
+                std::lock_guard<std::mutex> guard(mutex);
+                annotations = annotation_refs;
+        }
+
         // Create a list of (img_id, cat_id, annotation_list) tuples
         py::list serialized_data;
-        for (const auto& kv : annotation_refs) {
-                auto key = kv.first;
-                auto ann_list = kv.second;
+        for (const auto& kv : annotations) {
+                const auto& key = kv.first;
+                const auto& ann_list = kv.second;
 
                 py::list py_ann_list;
                 for (const auto& ann : ann_list) {
@@ -111,7 +130,7 @@ py::tuple LightweightDataset::make_tuple() const {
                     ObjectId{key.first}, ObjectId{key.second}, py_ann_list));
         }
 
-        return py::make_tuple(static_cast<int>(annotation_refs.size()),
+        return py::make_tuple(static_cast<int>(annotations.size()),
                               serialized_data);
 }
 
@@ -125,10 +144,8 @@ void LightweightDataset::load_tuple(py::tuple pickle_data) {
         int expected_size = pickle_data[0].cast<int>();
         py::list serialized_data = pickle_data[1].cast<py::list>();
 
-        // Clear existing data and reserve memory
-        annotation_refs.clear();
-        cpp_cache.clear();
-        annotation_refs.reserve(expected_size);
+        AnnotationRefs replacement_annotation_refs;
+        replacement_annotation_refs.reserve(expected_size);
 
         // Reconstruct data from serialized list
         for (auto item : serialized_data) {
@@ -146,7 +163,15 @@ void LightweightDataset::load_tuple(py::tuple pickle_data) {
                             py::reinterpret_borrow<py::object>(ann));
                 }
 
-                annotation_refs[key] = std::move(annotations);
+                replacement_annotation_refs[key] = std::move(annotations);
+        }
+
+        CppCache discarded_cpp_cache;
+        {
+                std::lock_guard<std::mutex> guard(mutex);
+                annotation_refs.swap(replacement_annotation_refs);
+                cpp_cache.swap(discarded_cpp_cache);
+                ++replacement_epoch;
         }
 }
 
@@ -154,20 +179,23 @@ void LightweightDataset::load_tuple(py::tuple pickle_data) {
 std::vector<py::dict> LightweightDataset::get(const ObjectId& img_id,
                                               const ObjectId& cat_id) {
         const ObjectIdPair key(img_id.value, cat_id.value);
-        auto it = annotation_refs.find(key);
-        if (it != annotation_refs.end()) {
-                std::vector<py::dict> result;
-                result.reserve(it->second.size());
 
-                for (const auto& py_ann : it->second) {
-                        // Convert py::object to py::dict
-                        result.emplace_back(py_ann.cast<py::dict>());
+        std::vector<py::object> annotations;
+        {
+                std::lock_guard<std::mutex> guard(mutex);
+                auto it = annotation_refs.find(key);
+                if (it == annotation_refs.end()) {
+                        return {};
                 }
-
-                return result;
-        } else {
-                return {};
+                annotations = it->second;
         }
+
+        std::vector<py::dict> result;
+        result.reserve(annotations.size());
+        for (const auto& py_ann : annotations) {
+                result.emplace_back(py_ann.cast<py::dict>());
+        }
+        return result;
 }
 
 namespace {
@@ -357,33 +385,59 @@ InstanceAnnotation LightweightDataset::parse_py_annotation(
 }
 
 // Get C++ annotation objects with caching for performance
-const std::vector<InstanceAnnotation>& LightweightDataset::get_cpp_annotations(
+std::vector<InstanceAnnotation> LightweightDataset::get_cpp_annotations(
     const ObjectId& img_id, const ObjectId& cat_id) const {
-        static const std::vector<InstanceAnnotation> kEmpty;
         const ObjectIdPair key(img_id.value, cat_id.value);
 
-        // Check cache first
-        auto cache_it = cpp_cache.find(key);
-        if (cache_it != cpp_cache.end()) {
-                return cache_it->second;
-        }
-
-        // If not in cache, get from annotation_refs and convert
-        auto it = annotation_refs.find(key);
-        if (it != annotation_refs.end()) {
-                std::vector<InstanceAnnotation> result;
-                result.reserve(it->second.size());
-
-                // Convert each Python annotation to InstanceAnnotation
-                for (const auto& py_ann : it->second) {
-                        result.emplace_back(parse_py_annotation(py_ann));
+        for (;;) {
+                std::vector<py::object> annotations;
+                uint64_t snapshot_epoch = 0;
+                CppCacheEntry cached;
+                {
+                        std::lock_guard<std::mutex> guard(mutex);
+                        auto cache_it = cpp_cache.find(key);
+                        if (cache_it != cpp_cache.end()) {
+                                cached = cache_it->second;
+                        } else {
+                                auto annotation_it = annotation_refs.find(key);
+                                if (annotation_it == annotation_refs.end()) {
+                                        return {};
+                                }
+                                annotations = annotation_it->second;
+                                snapshot_epoch = replacement_epoch;
+                        }
+                }
+                if (cached) {
+                        // Clone the payload after releasing the mutex.
+                        return *cached;
                 }
 
-                // Cache the result for future use
-                auto inserted = cpp_cache.emplace(key, std::move(result));
-                return inserted.first->second;
-        } else {
-                return kEmpty;
+                std::vector<InstanceAnnotation> parsed_annotations;
+                parsed_annotations.reserve(annotations.size());
+                for (const auto& annotation : annotations) {
+                        parsed_annotations.emplace_back(
+                            parse_py_annotation(annotation));
+                }
+
+                // Conversion can run arbitrary Python hooks. Only publish its
+                // result when no writer has replaced its source annotations.
+                {
+                        std::lock_guard<std::mutex> guard(mutex);
+                        auto cache_it = cpp_cache.find(key);
+                        if (cache_it != cpp_cache.end()) {
+                                cached = cache_it->second;
+                        } else if (snapshot_epoch == replacement_epoch &&
+                                   annotation_refs.at(key).size() ==
+                                       annotations.size()) {
+                                cached = std::make_shared<
+                                    const std::vector<InstanceAnnotation>>(
+                                    std::move(parsed_annotations));
+                                cpp_cache.emplace(key, cached);
+                        }
+                }
+                if (cached) {
+                        return *cached;
+                }
         }
 }
 
@@ -391,6 +445,7 @@ const std::vector<InstanceAnnotation>& LightweightDataset::get_cpp_annotations(
 void LightweightDataset::clear_cache_entry(const ObjectId& img_id,
                                            const ObjectId& cat_id) const {
         const ObjectIdPair key(img_id.value, cat_id.value);
+        std::lock_guard<std::mutex> guard(mutex);
         cpp_cache.erase(key);
 }
 
