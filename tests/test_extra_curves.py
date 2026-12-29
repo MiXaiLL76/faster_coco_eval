@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from faster_coco_eval import COCO
 from faster_coco_eval.extra.curves import Curves
 
 
@@ -82,3 +83,30 @@ def test_build_ced_curve_ignores_unlabeled_keypoints():
     assert curves.build_ced_curve(mae_count=3) == []
     assert curves.cocoDt.anns[0]["mae_keypoints"] == [None, None]
     assert "mae" not in curves.cocoDt.anns[0]
+
+
+def test_build_ced_curve_uses_evaluation_matches():
+    keypoints = [10.0, 10.0, 2, 20.0, 10.0, 2, 15.0, 20.0, 2]
+    coco_gt = COCO({
+        "images": [{"id": 1, "width": 100, "height": 100}],
+        "categories": [{"id": 1, "name": "face", "keypoints": ["a", "b", "c"], "skeleton": []}],
+        "annotations": [
+            {
+                "id": 1,
+                "image_id": 1,
+                "category_id": 1,
+                "iscrowd": 0,
+                "num_keypoints": 3,
+                "bbox": [10, 10, 10, 10],
+                "area": 100,
+                "keypoints": keypoints,
+            }
+        ],
+    })
+    # every x and y is one pixel off
+    shifted = [value if index % 3 == 2 else value + 1 for index, value in enumerate(keypoints)]
+    coco_dt = coco_gt.loadRes([{"image_id": 1, "category_id": 1, "score": 0.9, "keypoints": shifted}])
+
+    result = Curves(coco_gt, coco_dt, iouType="keypoints", kpt_oks_sigmas=[0.5, 0.5, 0.5]).build_ced_curve(mae_count=3)
+
+    assert [curve["all_mae"] for curve in result] == [[1.0]]

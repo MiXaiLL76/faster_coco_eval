@@ -143,7 +143,7 @@ class Curves(ExtraEval):
             }
             for ann_id in self.cocoGt.get_ann_ids(cat_ids=[category_id]):
                 gt_ann = self.cocoGt.anns[ann_id]
-                if gt_ann.get("keypoints", False) and gt_ann.get("matched", False):
+                if gt_ann.get("keypoints", False) and gt_ann.get("dt_id") is not None:
                     dt_ann = self.cocoDt.anns[gt_ann["dt_id"]]
 
                     if self.iouType == "keypoints":

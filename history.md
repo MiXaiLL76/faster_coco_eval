@@ -5,6 +5,7 @@
 - [x] **breaking change**: Support Python 3.10 and later only.
 - [x] Restore IEEE floating-point semantics by removing compiler fast-math assumptions; numerical edge cases involving non-finite values or signed zero may change.
 - [x] Include runtime requirements and project metadata in source distributions; missing requirement files now fail loudly during packaging.
+- [x] Fix `Curves.build_ced_curve()` returning an empty list: it looked for a `matched` key that evaluation never sets <https://github.com/MiXaiLL76/faster_coco_eval/issues/154>
 
 ## v1.7.2
 
