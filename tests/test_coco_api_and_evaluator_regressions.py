@@ -896,7 +896,7 @@ def test_extended_metrics_pool_categories_when_usecats_is_disabled():
 
 
 def test_extended_metrics_report_class_with_no_eligible_detections():
-    """A class with valid ground truth appears even when no score is eligible."""
+    """Report classes with ground truth and no eligible detections."""
     evaluator = _make_eval(num_pairs=2)
     evaluator.params.imgIds = [1]
     evaluator.cocoDt = evaluator.cocoGt.loadRes([
