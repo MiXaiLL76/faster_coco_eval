@@ -348,6 +348,8 @@ class COCOeval_faster(COCOevalBase):
                 macro_recall += recall
             macro_precision /= len(class_scores)
             macro_recall /= len(class_scores)
+        else:
+            best_class_metrics = {k: {"precision": 0.0, "recall": 0.0} for k in class_scores}
 
         per_class = []
         if self.params.useCats:

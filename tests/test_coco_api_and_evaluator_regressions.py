@@ -893,3 +893,22 @@ def test_extended_metrics_pool_categories_when_usecats_is_disabled():
     assert metrics["precision"] == pytest.approx(1.0)
     assert metrics["recall"] == pytest.approx(1.0)
     assert [row["class"] for row in metrics["class_map"]] == ["all"]
+
+
+def test_extended_metrics_report_class_with_no_eligible_detections():
+    """A class with valid ground truth appears even when no score is eligible."""
+    evaluator = _make_eval(num_pairs=2)
+    evaluator.params.imgIds = [1]
+    evaluator.cocoDt = evaluator.cocoGt.loadRes([
+        {"image_id": 2, "category_id": 1, "bbox": [0, 0, 10, 10], "score": 0.9},
+    ])
+
+    evaluator.run()
+    metrics = evaluator.extended_metrics
+
+    assert len(metrics["class_map"]) == 2
+    class_metrics = metrics["class_map"][0]
+    assert class_metrics["class"] != "all"
+    assert class_metrics["map@50"] == 0.0
+    assert class_metrics["precision"] == 0.0
+    assert class_metrics["recall"] == 0.0
