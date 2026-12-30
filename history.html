@@ -116,6 +116,10 @@
 <section id="unreleased">
 <h2>Unreleased<a class="headerlink" href="#unreleased" title="Link to this heading"></a></h2>
 <ul class="simple">
+<li><p>[x] Make native Dataset reads reflect edits to referenced annotation dictionaries without manual cache invalidation.</p></li>
+<li><p>[x] <code class="docutils literal notranslate"><span class="pre">Dataset.clear_cache_entry</span></code> is now a no-op and remains available for backward compatibility.</p></li>
+<li><p>[x] Keep evaluation fields (<code class="docutils literal notranslate"><span class="pre">ignore</span></code>, <code class="docutils literal notranslate"><span class="pre">rle</span></code>, <code class="docutils literal notranslate"><span class="pre">boundary</span></code>, <code class="docutils literal notranslate"><span class="pre">drop</span></code>, and <code class="docutils literal notranslate"><span class="pre">lvis_mark</span></code>) local to each evaluator. These fields are no longer written to the source COCO annotations during preparation.</p></li>
+<li><p>[x] Fix a segfault when an annotation field is removed during native conversion on both GIL-enabled and free-threaded CPython.</p></li>
 <li><p>[x] <strong>breaking change</strong>: Support Python 3.10 and later only.</p></li>
 <li><p>[x] Restore IEEE floating-point semantics by removing compiler fast-math assumptions; numerical edge cases involving non-finite values or signed zero may change.</p></li>
 <li><p>[x] Include runtime requirements and project metadata in source distributions; missing requirement files now fail loudly during packaging.</p></li>
