@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- [x] Apply the LVIS detection limit per image before category filtering. The default is now `maxDets=[300]`; scores may change on crowded images.
+- [x] **Breaking change** for LVIS detection evaluation. The default changes from `maxDets=[1, 10, 100]` to `[300]`. With the new default, `AR_all` measures recall at 300 detections per image. Previously it measured recall at one detection per category per image. `AR_second` and `AR_third` are now zero with the default because those slots have no configured limits.
+  - The largest configured limit now caps detections across all categories in each image before category filtering. For example, an explicit `[1, 10, 100]` retains at most 100 detections per image in total. Previously it retained up to 100 per category per image. The smaller recall cutoffs still apply per category to the retained detections. AP and AR can change even with explicit limits.
 - [x] **breaking change**: Support Python 3.10 and later only.
 - [x] Restore IEEE floating-point semantics by removing compiler fast-math assumptions; numerical edge cases involving non-finite values or signed zero may change.
 - [x] Include runtime requirements and project metadata in source distributions; missing requirement files now fail loudly during packaging.

@@ -151,13 +151,15 @@ class COCOeval:
         gts = self.cocoGt.getAnns(imgIds=p.imgIds, catIds=cat_ids)
         if self.lvis_style and p.iouType in {"bbox", "segm", "boundary"}:
             # LVIS caps detections across all categories before filtering by category.
+            if any(limit < 0 for limit in p.maxDets):
+                raise ValueError("LVIS maxDets values must be non-negative.")
             max_dets = p.maxDets[-1]
             dts = []
             for img_id in p.imgIds:
                 detections = self.cocoDt.img_ann_map.get(img_id, ())
+                if any(math.isnan(dt["score"]) for dt in detections):
+                    raise ValueError("Detection scores must not be NaN.")
                 if len(detections) > max_dets:
-                    if any(math.isnan(dt["score"]) for dt in detections):
-                        raise ValueError("Detection scores must not be NaN.")
                     detections = sorted(detections, key=itemgetter("score"), reverse=True)[:max_dets]
                 dts.extend(detections)
             if cat_ids:
