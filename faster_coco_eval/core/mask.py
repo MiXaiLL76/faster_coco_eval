@@ -96,7 +96,7 @@ def rleToBoundary(
 
 def calculateRleForAllAnnotations(
     anns: list[dict],
-    img_sizes: dict[int, tuple],
+    img_sizes: dict[int | float | str, tuple[int, int]],
     compute_rle: bool,
     compute_boundary: bool,
     boundary_dilation_ratio: float,
@@ -106,7 +106,7 @@ def calculateRleForAllAnnotations(
 
     Args:
         anns (List[dict]): List of annotation dictionaries.
-        img_sizes (Dict[int, tuple]): Dictionary mapping image ids to their sizes (height, width).
+        img_sizes: Dictionary mapping image IDs to their sizes (height, width).
         compute_rle (bool): Whether to compute run-length encoding.
         compute_boundary (bool): Whether to compute boundary run-length encoding.
         boundary_dilation_ratio (float): Ratio of dilation to apply to the mask boundary.

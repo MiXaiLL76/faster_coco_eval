@@ -1005,12 +1005,12 @@ std::vector<py::dict> processRleToBoundary(const std::vector<RLE>& rles,
 //   computation.
 // Returns:
 //   - None. All updates are performed in place on the anns vector.
-void calculateRleForAllAnnotations(
-    const std::vector<py::dict>& anns,
-    const std::unordered_map<uint64_t, std::tuple<uint64_t, uint64_t>>&
-        image_info,
-    const bool& compute_rle, const bool& compute_boundary,
-    const double& dilation_ratio, const size_t& cpu_count) {
+void calculateRleForAllAnnotations(const std::vector<py::dict>& anns,
+                                   const py::dict& image_info,
+                                   const bool& compute_rle,
+                                   const bool& compute_boundary,
+                                   const double& dilation_ratio,
+                                   const size_t& cpu_count) {
         if (!compute_rle) return;
 
         size_t ann_count = anns.size();
@@ -1037,9 +1037,9 @@ void calculateRleForAllAnnotations(
 
                 for (size_t i = batch_start; i < batch_end; i++) {
                         if (anns[i].contains("segmentation")) {
-                                uint64_t image_id =
-                                    anns[i]["image_id"].cast<uint64_t>();
-                                auto image_hw = image_info.at(image_id);
+                                auto image_hw =
+                                    image_info[anns[i]["image_id"]]
+                                        .cast<std::tuple<uint64_t, uint64_t>>();
                                 batch_rles.emplace_back(RLE::frSegm(
                                     anns[i]["segmentation"],
                                     std::get<1>(image_hw),  // width

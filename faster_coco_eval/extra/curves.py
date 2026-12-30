@@ -150,21 +150,22 @@ class Curves(ExtraEval):
                         gt_xyv = np.array(gt_ann["keypoints"]).reshape(-1, 3)
                         dt_xyv = np.array(dt_ann["keypoints"]).reshape(-1, 3)
 
-                        dt_ann["mae_keypoints"] = []
+                        dt_ann["mae_keypoints"] = [None] * len(category["keypoints"])
+                        labeled_mae = []
                         for _id, kp_name in enumerate(category["keypoints"]):
-                            dt_ann["mae_keypoints"].append(
-                                np.mean(np.abs(np.subtract(gt_xyv[_id, :2], dt_xyv[_id, :2])))
-                            )
+                            if not gt_xyv[_id, 2] > 0:
+                                continue
 
-                            if _curve["mae"].get(kp_name) is None:
-                                _curve["mae"][kp_name] = {
-                                    "all_mae": [],
-                                }
+                            mae = np.mean(np.abs(gt_xyv[_id, :2] - dt_xyv[_id, :2]))
+                            dt_ann["mae_keypoints"][_id] = mae
+                            labeled_mae.append(mae)
+                            _curve["mae"].setdefault(kp_name, {"all_mae": []})["all_mae"].append(mae)
 
-                            _curve["mae"][kp_name]["all_mae"].append(dt_ann["mae_keypoints"][_id])
-
-                        dt_ann["mae"] = np.mean(dt_ann["mae_keypoints"])
-                        _curve["all_mae"].append(dt_ann["mae"])
+                        if labeled_mae:
+                            dt_ann["mae"] = np.mean(labeled_mae)
+                            _curve["all_mae"].append(dt_ann["mae"])
+                        else:
+                            dt_ann.pop("mae", None)
 
                     else:
                         raise ValueError(f"not supported iouType {self.iouType} for CED")
@@ -207,7 +208,9 @@ class Curves(ExtraEval):
                 "y": all_result["y"],
             }
 
-            for _id, kp_name in enumerate(category["keypoints"]):
+            for kp_name in category["keypoints"]:
+                if kp_name not in _curve["mae"]:
+                    continue
                 _result = create_curve(_curve["mae"][kp_name]["all_mae"], mae_count)
                 _curve["mae"][kp_name]["x"] = _result["x"]
                 _curve["mae"][kp_name]["y"] = _result["y"]

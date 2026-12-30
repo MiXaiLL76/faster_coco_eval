@@ -207,12 +207,18 @@ void MatchDetectionsToGroundTruth(
         }
 }
 
+static std::string format_id(const ObjectId& id) {
+        std::ostringstream stream;
+        std::visit([&](const auto& value) { stream << value; }, id.value);
+        return stream.str();
+}
+
 std::vector<ImageEvaluation> EvaluateImages(
     const std::vector<std::array<double, 2>>& area_ranges, int max_detections,
     const std::vector<double>& iou_thresholds,
     const ImageCategoryInstances<std::vector<double>>& image_category_ious,
     const LightweightDataset& gt_dataset, const LightweightDataset& dt_dataset,
-    const std::vector<double>& img_ids, const std::vector<double>& cat_ids,
+    const std::vector<ObjectId>& img_ids, const std::vector<ObjectId>& cat_ids,
     bool useCats) {
         const int num_area_ranges = (const int)area_ranges.size();
         const int num_images = (const int)img_ids.size();
@@ -239,7 +245,7 @@ std::vector<ImageEvaluation> EvaluateImages(
                     static_cast<std::size_t>(num_categories)) {
                         std::ostringstream error;
                         error << "image_category_ious[" << i
-                              << "] for image id " << img_ids[i]
+                              << "] for image id " << format_id(img_ids[i])
                               << " must contain one entry per evaluated "
                                  "category; expected "
                               << num_categories << ", got "
@@ -250,8 +256,8 @@ std::vector<ImageEvaluation> EvaluateImages(
 
         // The preloaded vectors own their data, so cache entries can be
         // released before evaluation without touching shared maps later.
-        for (const double img_id : img_ids) {
-                for (const double cat_id : cat_ids) {
+        for (const ObjectId& img_id : img_ids) {
+                for (const ObjectId& cat_id : cat_ids) {
                         gt_dataset.clear_cache_entry(img_id, cat_id);
                         dt_dataset.clear_cache_entry(img_id, cat_id);
                 }
@@ -263,7 +269,7 @@ std::vector<ImageEvaluation> EvaluateImages(
         auto evaluate_image_category = [&](const std::size_t task_index) {
                 const auto i = static_cast<int>(task_index / num_categories);
                 const auto c = static_cast<int>(task_index % num_categories);
-                const double img_id = img_ids[i];
+                const ObjectId& img_id = img_ids[i];
                 const auto& ground_truth_instances =
                     image_category_ground_truth_instances[i][c];
                 const auto& detection_instances =
@@ -292,9 +298,10 @@ std::vector<ImageEvaluation> EvaluateImages(
                 if (category_ious.size() != expected_detections) {
                         std::ostringstream error;
                         error << "image_category_ious[" << i << "][" << c
-                              << "] for image id " << img_id;
+                              << "] for image id " << format_id(img_id);
                         if (useCats) {
-                                error << " and category id " << cat_ids[c];
+                                error << " and category id "
+                                      << format_id(cat_ids[c]);
                         } else {
                                 error << " with merged categories";
                         }
@@ -310,10 +317,10 @@ std::vector<ImageEvaluation> EvaluateImages(
                                 std::ostringstream error;
                                 error << "image_category_ious[" << i << "]["
                                       << c << "][" << d << "] for image id "
-                                      << img_id;
+                                      << format_id(img_id);
                                 if (useCats) {
                                         error << " and category id "
-                                              << cat_ids[c];
+                                              << format_id(cat_ids[c]);
                                 } else {
                                         error << " with merged categories";
                                 }
@@ -957,7 +964,7 @@ py::dict EvaluateAccumulate(
     const py::object& params,
     const ImageCategoryInstances<std::vector<double>>& image_category_ious,
     const LightweightDataset& gt_dataset, const LightweightDataset& dt_dataset,
-    const std::vector<double>& img_ids, const std::vector<double>& cat_ids,
+    const std::vector<ObjectId>& img_ids, const std::vector<ObjectId>& cat_ids,
     bool useCats) {
         const std::vector<int> max_detections =
             list_to_vec<int>(params.attr("maxDets"));
