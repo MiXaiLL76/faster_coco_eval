@@ -153,8 +153,8 @@ class COCOeval:
         gts = [dict(ann) for ann in self.cocoGt.getAnns(imgIds=p.imgIds, catIds=cat_ids)]
         if self.lvis_style and p.iouType in {"bbox", "segm", "boundary"}:
             # LVIS caps detections across all categories before filtering by category.
-            if any(limit < 0 for limit in p.maxDets):
-                raise ValueError("LVIS maxDets values must be non-negative.")
+            if not p.maxDets or any(limit < 0 for limit in p.maxDets):
+                raise ValueError("LVIS maxDets must contain at least one value and all values must be non-negative.")
             max_dets = p.maxDets[-1]
             dts = []
             for img_id in p.imgIds:

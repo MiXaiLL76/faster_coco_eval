@@ -95,13 +95,15 @@ def test_lvis_rejects_nan_before_filtering_detections(limit):
         evaluator.evaluate()
 
 
-@pytest.mark.parametrize("limits", [[-1], [-1, 100]])
-def test_lvis_rejects_negative_detection_limits(limits):
+@pytest.mark.parametrize("limits", [[], [-1], [-1, 100]])
+def test_lvis_rejects_invalid_detection_limits(limits):
     gt = COCO({"images": [], "categories": [], "annotations": []})
     evaluator = COCOeval_faster(gt, COCO(), "bbox", lvis_style=True)
     evaluator.params.maxDets = limits
 
-    with pytest.raises(ValueError, match="LVIS maxDets values must be non-negative"):
+    with pytest.raises(
+        ValueError, match="LVIS maxDets must contain at least one value and all values must be non-negative"
+    ):
         evaluator.evaluate()
 
 
