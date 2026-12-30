@@ -3,6 +3,7 @@
 ## Unreleased
 
 - [x] Make native Dataset reads reflect edits to referenced annotation dictionaries without manual cache invalidation.
+- [x] `Dataset.clear_cache_entry` is now a no-op and remains available for backward compatibility.
 - [x] Keep evaluation fields (`ignore`, `rle`, `boundary`, `drop`, and `lvis_mark`) local to each evaluator. These fields are no longer written to the source COCO annotations during preparation.
 - [x] Fix a segfault when an annotation field is removed during native conversion on both GIL-enabled and free-threaded CPython.
 - [x] **breaking change**: Support Python 3.10 and later only.

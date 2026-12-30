@@ -325,6 +325,31 @@ def test_evaluate_preserves_source_annotations(shared_coco, iou_type):
     assert [coco.anns for coco in shared_coco] == original_annotations
 
 
+def test_lvis_bbox_evaluate_preserves_source_annotations():
+    coco_gt = COCO({
+        "images": [{"id": 1, "height": 16, "width": 16, "not_exhaustive_category_ids": [1]}],
+        "categories": [
+            {"id": 1, "name": "annotated", "frequency": "f"},
+            {"id": 2, "name": "unverified", "frequency": "r"},
+        ],
+        "annotations": [
+            {"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 4, 4], "area": 16, "iscrowd": 0}
+        ],
+    })
+    # LVIS marks the first detection and drops the second.
+    coco_dt = coco_gt.loadRes([
+        {"image_id": 1, "category_id": 1, "bbox": [0, 0, 4, 4], "score": 0.9},
+        {"image_id": 1, "category_id": 2, "bbox": [8, 0, 4, 4], "score": 0.8},
+    ])
+    original_gt = deepcopy(coco_gt.anns)
+    original_dt = deepcopy(coco_dt.anns)
+
+    COCOeval_faster(coco_gt, coco_dt, iouType="bbox", lvis_style=True).evaluate()
+
+    assert coco_gt.anns == original_gt
+    assert coco_dt.anns == original_dt
+
+
 def _populated_dataset(pairs: int = 64):
     """Build a dataset spanning several image/category pairs."""
     dataset = _eval.Dataset()
