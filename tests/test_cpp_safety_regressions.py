@@ -332,9 +332,7 @@ def test_lvis_bbox_evaluate_preserves_source_annotations():
             {"id": 1, "name": "annotated", "frequency": "f"},
             {"id": 2, "name": "unverified", "frequency": "r"},
         ],
-        "annotations": [
-            {"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 4, 4], "area": 16, "iscrowd": 0}
-        ],
+        "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 4, 4], "area": 16, "iscrowd": 0}],
     })
     # LVIS marks the first detection and drops the second.
     coco_dt = coco_gt.loadRes([
