@@ -254,15 +254,6 @@ std::vector<ImageEvaluation> EvaluateImages(
                 }
         }
 
-        // The preloaded vectors own their data, so cache entries can be
-        // released before evaluation without touching shared maps later.
-        for (const ObjectId& img_id : img_ids) {
-                for (const ObjectId& cat_id : cat_ids) {
-                        gt_dataset.clear_cache_entry(img_id, cat_id);
-                        dt_dataset.clear_cache_entry(img_id, cat_id);
-                }
-        }
-
         std::vector<ImageEvaluation> results_all(num_images * num_area_ranges *
                                                  num_categories);
 

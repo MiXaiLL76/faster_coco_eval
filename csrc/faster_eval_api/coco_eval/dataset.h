@@ -3,6 +3,7 @@
 #include <pybind11/pybind11.h>
 
 #include <cstdint>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -37,6 +38,17 @@ class LightweightDataset {
                 annotation_refs.reserve(8192);
         }
 
+        // A std::mutex member is neither copyable nor movable, which would
+        // otherwise delete these implicitly and break the pickle __setstate__
+        // factory that returns a dataset by value. Only move *construction* is
+        // supported (all pybind needs): move the containers and leave each
+        // object with its own fresh mutex; the source is locked so the move
+        // cannot race a concurrent reader. Assignment is not supported.
+        LightweightDataset(LightweightDataset&& other) noexcept;
+        LightweightDataset(const LightweightDataset&) = delete;
+        LightweightDataset& operator=(const LightweightDataset&) = delete;
+        LightweightDataset& operator=(LightweightDataset&&) = delete;
+
         // Store reference to annotation instead of copying data
         void append_ref(const ObjectId& img_id, const ObjectId& cat_id,
                         py::object ann_ref);
@@ -47,7 +59,7 @@ class LightweightDataset {
         py::set append_batch(const py::sequence& annotations,
                              bool skip_dropped);
 
-        // Remove all stored references and clear cache
+        // Remove all stored references
         void clean();
 
         // Get dataset size (number of (img_id, cat_id) pairs with annotations)
@@ -63,13 +75,12 @@ class LightweightDataset {
         std::vector<py::dict> get(const ObjectId& img_id,
                                   const ObjectId& cat_id);
 
-        // Get C++ annotation objects with caching for performance
-        const std::vector<InstanceAnnotation>& get_cpp_annotations(
+        // Convert the live Python annotation references to C++ values.
+        std::vector<InstanceAnnotation> get_cpp_annotations(
             const ObjectId& img_id, const ObjectId& cat_id) const;
 
-        // Clear cache entry for specific (img_id, cat_id) to free memory
-        void clear_cache_entry(const ObjectId& img_id,
-                               const ObjectId& cat_id) const;
+        // Retained for compatibility with callers of the old cache API.
+        void clear_cache_entry(const ObjectId&, const ObjectId&) const {}
 
         // Get all C++ annotation objects for provided img_ids and cat_ids
         std::vector<std::vector<std::vector<InstanceAnnotation>>>
@@ -90,17 +101,22 @@ class LightweightDataset {
         }
 
        private:
+        using AnnotationRefs =
+            std::unordered_map<ObjectIdPair, std::vector<py::object>,
+                               hash_pair>;
         // Lightweight storage: only references to Python objects
-        std::unordered_map<ObjectIdPair, std::vector<py::object>, hash_pair>
-            annotation_refs;
+        AnnotationRefs annotation_refs;
 
-        // Cache for frequently accessed InstanceAnnotation objects
-        mutable std::unordered_map<ObjectIdPair,
-                                   std::vector<InstanceAnnotation>, hash_pair>
-            cpp_cache;
+        // Tracks wholesale replacement. Appends are detected by the size of
+        // the specific annotation list captured in the snapshot.
+        uint64_t replacement_epoch = 0;
 
         // Helper method to convert py::object to InstanceAnnotation
         InstanceAnnotation parse_py_annotation(const py::object& ann) const;
+
+        // Guards annotation_refs and replacement_epoch. Python
+        // conversions and Python reference destruction must occur outside it.
+        mutable std::mutex mutex;
 };
 }  // namespace COCOeval
 }  // namespace coco_eval

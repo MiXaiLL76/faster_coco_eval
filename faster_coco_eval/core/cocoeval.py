@@ -50,6 +50,8 @@ class COCOeval:
             ranges (Optional[dict]): Dictionary of area ranges, defaults to predefined ranges when omitted.
             print_function (Callable): Function to print output, defaults to logger.info.
             extra_calc (bool): Whether to perform extra calculations, defaults to False.
+                With this option enabled, evaluation writes match results into
+                COCO annotations. Use separate COCO objects for concurrent evaluations.
             kpt_oks_sigmas (Optional[List[float]]): List of sigmas for keypoint evaluation, defaults to None.
             use_area (Optional[bool]): If gt annotations (eg. CrowdPose) do not have 'area', set use_area=False.
             lvis_style (bool): Whether to use LVIS style evaluation, defaults to False.
@@ -144,8 +146,10 @@ class COCOeval:
 
         # getAnns avoids the annotation -> id -> annotation round trip that
         # loadAnns(getAnnIds(...)) performs; selection and order are identical.
-        gts = self.cocoGt.getAnns(imgIds=p.imgIds, catIds=cat_ids)
+        gts = [dict(ann) for ann in self.cocoGt.getAnns(imgIds=p.imgIds, catIds=cat_ids)]
         dts = self.cocoDt.getAnns(imgIds=p.imgIds, catIds=cat_ids)
+        if self.lvis_style or p.compute_rle:
+            dts = [dict(ann) for ann in dts]
 
         # pycocotools gives iscrowd precedence over a dataset-provided ignore flag.
         for gt in gts:
