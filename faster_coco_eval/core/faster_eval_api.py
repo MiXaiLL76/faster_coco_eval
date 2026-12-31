@@ -234,10 +234,11 @@ class COCOeval_faster(COCOevalBase):
         return sum(matched.values()) / len(matched)
 
     def compute_mAUC(self) -> float:
-        """Compute the mean Area Under Curve (mAUC) metric.
+        """Compute mean PR-curve area at the first IoU threshold and largest
+        detection limit.
 
         Returns:
-            float: Mean AUC across all categories and area ranges.
+            float: Mean AUC across category and area pairs with eligible ground truth.
         """
         if "counts" not in self.eval or "precision" not in self.eval:
             raise RuntimeError("Accumulation results are unavailable; call evaluate() and accumulate() first")
@@ -248,13 +249,10 @@ class COCOeval_faster(COCOevalBase):
         # A - area_range
         for K in range(self.eval["counts"][2]):
             for A in range(self.eval["counts"][3]):
-                precision_list = self.eval["precision"][0, :, K, A, :].ravel()
-
-                recall_list = self.params.recThrs
-                auc = COCOeval_faster.calc_auc(recall_list, precision_list)
-
-                if auc != -1:
-                    aucs.append(auc)
+                precision_list = self.eval["precision"][0, :, K, A, -1]
+                # Accumulation leaves the entire curve at -1 when there is no eligible ground truth.
+                if precision_list.size and precision_list[0] >= 0:
+                    aucs.append(COCOeval_faster.calc_auc(self.params.recThrs, precision_list))
 
         if len(aucs):
             return sum(aucs) / len(aucs)
