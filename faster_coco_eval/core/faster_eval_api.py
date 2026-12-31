@@ -188,6 +188,12 @@ class COCOeval_faster(COCOevalBase):
         positive, false positive, and false negative flags, and update
         detection and ground truth annotations in-place.
 
+        A ground truth can be paired with different detections at different
+        IoU/OKS thresholds. Its ``dt_id`` is the detection with the highest
+        IoU/OKS among those pairs; ties go to the lower detection id.
+        Likewise, a detection's ``gt_id`` and ``iou`` come from its highest
+        IoU/OKS pair, with ties going to the lower ground truth id.
+
         Returns:
             None
         """
@@ -198,12 +204,11 @@ class COCOeval_faster(COCOevalBase):
                 for key in ("tp", "fp", "fn", "gt_id", "dt_id", "iou"):
                     ann.pop(key, None)
 
-        for dt_gt, iou in self.eval["matched"].items():
-            dt_id, gt_id = dt_gt.split("_", 1)
+        pairs = [(iou, *map(int, dt_gt.split("_", 1))) for dt_gt, iou in self.eval["matched"].items()]
+        pairs.sort(key=lambda pair: (-pair[0], pair[1], pair[2]))
 
-            dt_id = int(dt_id)
-            gt_id = int(gt_id)
-
+        # Apply the pairs from worst to best, so the best one is written last.
+        for iou, dt_id, gt_id in reversed(pairs):
             _gt_ann = self.cocoGt.anns[gt_id]
             _dt_ann = self.cocoDt.anns[dt_id]
 
