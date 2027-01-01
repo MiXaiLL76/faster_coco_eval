@@ -149,7 +149,8 @@ class TestBaseCoco(unittest.TestCase):
             "AR_50": 0.75,
             "AR_75": 0.75,
             "mIoU": 1.0,
-            "mAUC_50": 0.8148148148148149,
+            # Integrate each valid precision curve at maxDets=100 over the recall grid.
+            "mAUC_50": 0.6344444444444444,
         }
 
         cocoGt = COCO(self.gt_file)

@@ -823,6 +823,39 @@ class TestDatasetAppendBatch:
 
 
 @pytest.mark.parametrize("separate_eval", [False, True])
+@pytest.mark.parametrize(("max_dets", "expected_auc"), [([1], 0.0), ([100], 0.25), ([1, 10, 100], 0.25)])
+def test_mean_auc_uses_largest_detection_limit(max_dets: list[int], expected_auc: float, separate_eval: bool):
+    """One false positive followed by a match yields precision 1/2 through
+    recall 1/2."""
+    evaluator = _make_eval(num_pairs=2)
+    evaluator.extra_calc = True
+    evaluator.separate_eval = separate_eval
+    evaluator.params.maxDets = max_dets
+    evaluator.cocoDt = evaluator.cocoGt.loadRes([
+        {"image_id": 1, "category_id": 1, "bbox": [10, 10, 10, 10], "score": 0.9},
+        {"image_id": 1, "category_id": 1, "bbox": [0, 0, 10, 10], "score": 0.8},
+    ])
+
+    evaluator.run()
+
+    assert evaluator.stats_as_dict["mAUC_50"] == pytest.approx(expected_auc)
+
+
+@pytest.mark.parametrize(("is_crowd", "expected_auc"), [(0, 0.5), (1, 0.0)])
+def test_mean_auc_skips_empty_ranges_on_partial_recall_grid(is_crowd: int, expected_auc: float):
+    """A curve with no eligible ground truth contributes nothing to the
+    mean."""
+    evaluator = _make_eval()
+    evaluator.cocoGt.anns[1]["iscrowd"] = is_crowd
+    evaluator.params.maxDets = [100]
+    evaluator.params.recThrs = np.array([0.0, 0.25, 0.5])
+
+    evaluator.run()
+
+    assert evaluator.compute_mAUC() == pytest.approx(expected_auc)
+
+
+@pytest.mark.parametrize("separate_eval", [False, True])
 @pytest.mark.parametrize(
     ("iou_thresholds", "second_score", "max_dets", "expected_precision"),
     [
