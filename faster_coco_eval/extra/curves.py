@@ -122,6 +122,11 @@ class Curves(ExtraEval):
         """Build the CED (Cumulative Error Distribution) curve for all
         categories.
 
+        Each ground truth is compared with one detection: the one with the
+        highest OKS among its matches over all evaluation thresholds, ties
+        going to the lower detection id (see ``COCOeval_faster.math_matches``).
+        Ground truths without a match are omitted.
+
         Args:
             mae_count (int, optional): Number of points to use for the CED curve. Defaults to 1000.
 
@@ -133,6 +138,8 @@ class Curves(ExtraEval):
             ValueError: If the iouType is not 'keypoints' (other types are not supported).
         """
         assert self.eval is not None, "Run first self.evaluate()"
+        if self.iouType != "keypoints":
+            raise ValueError(f"not supported iouType {self.iouType} for CED")
 
         curves = []
         for category_id, category in self.cocoGt.cats.items():
@@ -143,32 +150,28 @@ class Curves(ExtraEval):
             }
             for ann_id in self.cocoGt.get_ann_ids(cat_ids=[category_id]):
                 gt_ann = self.cocoGt.anns[ann_id]
-                if gt_ann.get("keypoints", False) and gt_ann.get("matched", False):
+                if gt_ann.get("keypoints", False) and gt_ann.get("dt_id") is not None:
                     dt_ann = self.cocoDt.anns[gt_ann["dt_id"]]
 
-                    if self.iouType == "keypoints":
-                        gt_xyv = np.array(gt_ann["keypoints"]).reshape(-1, 3)
-                        dt_xyv = np.array(dt_ann["keypoints"]).reshape(-1, 3)
+                    gt_xyv = np.array(gt_ann["keypoints"]).reshape(-1, 3)
+                    dt_xyv = np.array(dt_ann["keypoints"]).reshape(-1, 3)
 
-                        dt_ann["mae_keypoints"] = [None] * len(category["keypoints"])
-                        labeled_mae = []
-                        for _id, kp_name in enumerate(category["keypoints"]):
-                            if not gt_xyv[_id, 2] > 0:
-                                continue
+                    dt_ann["mae_keypoints"] = [None] * len(category["keypoints"])
+                    labeled_mae = []
+                    for _id, kp_name in enumerate(category["keypoints"]):
+                        if not gt_xyv[_id, 2] > 0:
+                            continue
 
-                            mae = np.mean(np.abs(gt_xyv[_id, :2] - dt_xyv[_id, :2]))
-                            dt_ann["mae_keypoints"][_id] = mae
-                            labeled_mae.append(mae)
-                            _curve["mae"].setdefault(kp_name, {"all_mae": []})["all_mae"].append(mae)
+                        mae = np.mean(np.abs(gt_xyv[_id, :2] - dt_xyv[_id, :2]))
+                        dt_ann["mae_keypoints"][_id] = mae
+                        labeled_mae.append(mae)
+                        _curve["mae"].setdefault(kp_name, {"all_mae": []})["all_mae"].append(mae)
 
-                        if labeled_mae:
-                            dt_ann["mae"] = np.mean(labeled_mae)
-                            _curve["all_mae"].append(dt_ann["mae"])
-                        else:
-                            dt_ann.pop("mae", None)
-
+                    if labeled_mae:
+                        dt_ann["mae"] = np.mean(labeled_mae)
+                        _curve["all_mae"].append(dt_ann["mae"])
                     else:
-                        raise ValueError(f"not supported iouType {self.iouType} for CED")
+                        dt_ann.pop("mae", None)
 
             if len(_curve["all_mae"]) == 0:
                 continue
