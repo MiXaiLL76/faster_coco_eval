@@ -148,10 +148,11 @@ self.evaluate()</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="faster_coco_eval.core.COCOeval_faster.compute_mAUC">
 <span class="sig-name descname"><span class="pre">compute_mAUC</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#faster_coco_eval.core.COCOeval_faster.compute_mAUC" title="Link to this definition"></a></dt>
-<dd><p>Compute the mean Area Under Curve (mAUC) metric.</p>
+<dd><p>Compute mean PR-curve area at the first IoU threshold and largest
+detection limit.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
-<dd class="field-odd"><p>Mean AUC across all categories and area ranges.</p>
+<dd class="field-odd"><p>Mean AUC across category and area pairs with eligible ground truth.</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
 <dd class="field-even"><p>float</p>
