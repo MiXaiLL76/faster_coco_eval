@@ -2,9 +2,11 @@
 # Modified work Copyright (c) 2024 MiXaiLL76
 
 import logging
+import math
 import os
 from collections import defaultdict
 from collections.abc import Callable, Iterable
+from operator import itemgetter
 from typing import Literal
 
 import numpy as np
@@ -54,7 +56,7 @@ class COCOeval:
                 COCO annotations. Use separate COCO objects for concurrent evaluations.
             kpt_oks_sigmas (Optional[List[float]]): List of sigmas for keypoint evaluation, defaults to None.
             use_area (Optional[bool]): If gt annotations (eg. CrowdPose) do not have 'area', set use_area=False.
-            lvis_style (bool): Whether to use LVIS style evaluation, defaults to False.
+            lvis_style (bool): Use LVIS evaluation with a default limit of 300 detections per image.
             separate_eval (bool): Whether to perform separate evaluation, defaults to False.
             boundary_dilation_ratio (float): Ratio for boundary dilation, defaults to 0.02.
             boundary_cpu_count (int): Number of CPUs for boundary computation, defaults to min(os.cpu_count() or 1, 4).
@@ -91,6 +93,8 @@ class COCOeval:
         if iouType == "keypoints" and self.lvis_style:
             logger.warning("lvis_style not supported for keypoint evaluation")
             self.lvis_style = False
+        if self.lvis_style and iouType in {"bbox", "segm", "boundary"}:
+            self.params.maxDets = [300]
 
         if self.cocoGt is not None:
             self.params.imgIds = _sorted_unique_ids(self.cocoGt.getImgIds())
@@ -147,7 +151,24 @@ class COCOeval:
         # getAnns avoids the annotation -> id -> annotation round trip that
         # loadAnns(getAnnIds(...)) performs; selection and order are identical.
         gts = [dict(ann) for ann in self.cocoGt.getAnns(imgIds=p.imgIds, catIds=cat_ids)]
-        dts = self.cocoDt.getAnns(imgIds=p.imgIds, catIds=cat_ids)
+        if self.lvis_style and p.iouType in {"bbox", "segm", "boundary"}:
+            # LVIS caps detections across all categories before filtering by category.
+            if not p.maxDets or any(limit < 0 for limit in p.maxDets):
+                raise ValueError("LVIS maxDets must contain at least one value and all values must be non-negative.")
+            max_dets = p.maxDets[-1]
+            dts = []
+            for img_id in p.imgIds:
+                detections = self.cocoDt.img_ann_map.get(img_id, ())
+                if any(math.isnan(dt["score"]) for dt in detections):
+                    raise ValueError("Detection scores must not be NaN.")
+                if len(detections) > max_dets:
+                    detections = sorted(detections, key=itemgetter("score"), reverse=True)[:max_dets]
+                dts.extend(detections)
+            if cat_ids:
+                selected = set(cat_ids)
+                dts = [dt for dt in dts if dt["category_id"] in selected]
+        else:
+            dts = self.cocoDt.getAnns(imgIds=p.imgIds, catIds=cat_ids)
         if self.lvis_style or p.compute_rle:
             dts = [dict(ann) for ann in dts]
 

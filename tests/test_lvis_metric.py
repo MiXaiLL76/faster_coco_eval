@@ -44,6 +44,69 @@ def test_lvis_segm_detections_on_image_without_annotations(negative_categories, 
     assert evaluator.stats_as_dict["AP_all"] == pytest.approx(expected_ap)
 
 
+@pytest.mark.parametrize(
+    ("limit", "other_dets", "cat_ids", "score", "expected_ap"),
+    [
+        (1, 1, [1, 2], 0.9, 0.5),
+        (1, 1, [1], 0.9, 0.0),
+        (1, 1, [1], 0.8, 1.0),
+        (None, 299, [1], 0.9, 1.0),
+        (None, 300, [1], 0.9, 0.0),
+    ],
+)
+def test_lvis_max_dets_per_image(limit, other_dets, cat_ids, score, expected_ap):
+    gt = COCO({
+        "images": [{"id": 1, "height": 64, "width": 64}],
+        "categories": [{"id": k, "name": str(k), "frequency": "f"} for k in (1, 2)],
+        "annotations": [
+            {"id": k, "image_id": 1, "category_id": k, "bbox": [20 * k, 0, 10, 10], "area": 100, "iscrowd": 0}
+            for k in (1, 2)
+        ],
+    })
+    detections = [{"image_id": 1, "category_id": 1, "bbox": [20, 0, 10, 10], "score": 0.8}]
+    detections.extend(
+        {"image_id": 1, "category_id": 2, "bbox": [40, 0, 10, 10], "score": score} for _ in range(other_dets)
+    )
+    dt = gt.loadRes(detections)
+    evaluator = COCOeval_faster(gt, dt, "bbox", lvis_style=True)
+    if limit is not None:
+        evaluator.params.maxDets = [limit]
+    evaluator.params.catIds = cat_ids
+    evaluator.run()
+
+    assert evaluator.stats_as_dict["AP_all"] == pytest.approx(expected_ap)
+
+
+@pytest.mark.parametrize("limit", [1, 3])
+def test_lvis_rejects_nan_before_filtering_detections(limit):
+    gt = COCO({
+        "images": [{"id": 1, "height": 64, "width": 64}],
+        "categories": [{"id": 1, "name": "object", "frequency": "f"}],
+        "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": [20, 0, 10, 10], "area": 100, "iscrowd": 0}],
+    })
+    detections = [
+        {"image_id": 1, "category_id": 1, "bbox": [x, 0, 10, 10], "score": score}
+        for x, score in [(0, 0.1), (0, float("nan")), (20, 0.9)]
+    ]
+    evaluator = COCOeval_faster(gt, gt.loadRes(detections), "bbox", lvis_style=True)
+    evaluator.params.maxDets = [limit]
+
+    with pytest.raises(ValueError, match="Detection scores must not be NaN"):
+        evaluator.evaluate()
+
+
+@pytest.mark.parametrize("limits", [[], [-1], [-1, 100]])
+def test_lvis_rejects_invalid_detection_limits(limits):
+    gt = COCO({"images": [], "categories": [], "annotations": []})
+    evaluator = COCOeval_faster(gt, COCO(), "bbox", lvis_style=True)
+    evaluator.params.maxDets = limits
+
+    with pytest.raises(
+        ValueError, match="LVIS maxDets must contain at least one value and all values must be non-negative"
+    ):
+        evaluator.evaluate()
+
+
 class TestBaseLvis(unittest.TestCase):
     """Test basic LVIS functionality."""
 
@@ -96,7 +159,6 @@ class TestBaseLvis(unittest.TestCase):
         cocoDt = cocoGt.loadRes(self.prepared_anns)
 
         cocoEval = COCOeval_faster(cocoGt, cocoDt, iouType, lvis_style=True)
-        cocoEval.params.maxDets = [300]
 
         cocoEval.evaluate()
         cocoEval.accumulate()
