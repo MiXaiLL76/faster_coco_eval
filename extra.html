@@ -142,6 +142,10 @@
 <span class="sig-name descname"><span class="pre">build_ced_curve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">mae_count</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1000</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#faster_coco_eval.extra.Curves.build_ced_curve" title="Link to this definition"></a></dt>
 <dd><p>Build the CED (Cumulative Error Distribution) curve for all
 categories.</p>
+<p>Each ground truth is compared with one detection: the one with the
+highest OKS among its matches over all evaluation thresholds, ties
+going to the lower detection id (see <code class="docutils literal notranslate"><span class="pre">COCOeval_faster.math_matches</span></code>).
+Ground truths without a match are omitted.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>mae_count</strong> (<em>int</em><em>, </em><em>optional</em>) – Number of points to use for the CED curve. Defaults to 1000.</p>
@@ -360,6 +364,10 @@ given images.</p>
 <span class="sig-name descname"><span class="pre">build_ced_curve</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">mae_count</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1000</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#faster_coco_eval.extra.curves.Curves.build_ced_curve" title="Link to this definition"></a></dt>
 <dd><p>Build the CED (Cumulative Error Distribution) curve for all
 categories.</p>
+<p>Each ground truth is compared with one detection: the one with the
+highest OKS among its matches over all evaluation thresholds, ties
+going to the lower detection id (see <code class="docutils literal notranslate"><span class="pre">COCOeval_faster.math_matches</span></code>).
+Ground truths without a match are omitted.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>mae_count</strong> (<em>int</em><em>, </em><em>optional</em>) – Number of points to use for the CED curve. Defaults to 1000.</p>

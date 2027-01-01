@@ -234,6 +234,11 @@ largest detection limit. With useCats disabled, the evaluation pools all selecte
 <dd><p>Analyze matched detections and ground truths to assign true
 positive, false positive, and false negative flags, and update
 detection and ground truth annotations in-place.</p>
+<p>A ground truth can be paired with different detections at different
+IoU/OKS thresholds. Its <code class="docutils literal notranslate"><span class="pre">dt_id</span></code> is the detection with the highest
+IoU/OKS among those pairs; ties go to the lower detection id.
+Likewise, a detection’s <code class="docutils literal notranslate"><span class="pre">gt_id</span></code> and <code class="docutils literal notranslate"><span class="pre">iou</span></code> come from its highest
+IoU/OKS pair, with ties going to the lower ground truth id.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
 <dd class="field-odd"><p>None</p>
