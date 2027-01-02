@@ -107,6 +107,34 @@ def test_lvis_rejects_invalid_detection_limits(limits):
         evaluator.evaluate()
 
 
+@pytest.mark.parametrize("frequencies", ["f", "rcf", "ffr"])
+def test_lvis_pooled_categories_have_no_frequency_summary(frequencies):
+    category_ids = range(1, len(frequencies) + 1)
+    boxes = {category_id: [30 * category_id, 10, 20, 20] for category_id in category_ids}
+    coco_gt = COCO({
+        "images": [{"id": 1, "height": 200, "width": 200}],
+        "categories": [
+            {"id": category_id, "name": str(category_id), "frequency": frequency}
+            for category_id, frequency in zip(category_ids, frequencies)
+        ],
+        "annotations": [
+            {"id": category_id, "image_id": 1, "category_id": category_id, "bbox": bbox, "area": 400, "iscrowd": 0}
+            for category_id, bbox in boxes.items()
+        ],
+    })
+    coco_dt = coco_gt.loadRes([
+        {"image_id": 1, "category_id": category_id, "bbox": bbox, "score": 0.9} for category_id, bbox in boxes.items()
+    ])
+    evaluator = COCOeval_faster(coco_gt, coco_dt, "bbox", lvis_style=True, print_function=lambda *_: None)
+    evaluator.params.useCats = 0
+    evaluator.run()
+
+    stats = evaluator.stats_as_dict
+    assert stats["AP_all"] == pytest.approx(1.0)
+    assert stats["AR_all"] == pytest.approx(1.0)
+    assert [stats["APr"], stats["APc"], stats["APf"]] == [-1, -1, -1]
+
+
 class TestBaseLvis(unittest.TestCase):
     """Test basic LVIS functionality."""
 

@@ -14,6 +14,7 @@
 - [x] Fix `Curves.build_ced_curve()` returning an empty list: it looked for a `matched` key that evaluation never sets <https://github.com/MiXaiLL76/faster_coco_eval/issues/154>
 - [x] `dt_id`, `gt_id` and `iou` now come from the highest-IoU/OKS match (ties: lower id) instead of depending on hash map order; `Curves.build_ced_curve()` uses this pairing <https://github.com/MiXaiLL76/faster_coco_eval/pull/155>
 - [x] **behavior change**: `Curves.build_ced_curve()` now always raises `ValueError` when `iouType` is not `keypoints`; before it could return an empty list <https://github.com/MiXaiLL76/faster_coco_eval/pull/155>
+- [x] Fix LVIS evaluation with `useCats=0`: `summarize()` raised `IndexError`, or reported the pooled AP as `APr`, `APc` or `APf` when a group held only the first category. These three are now -1, because pooled categories have no frequency.
 
 ## v1.7.2
 
