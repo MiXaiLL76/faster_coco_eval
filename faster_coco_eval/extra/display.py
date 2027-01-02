@@ -141,6 +141,9 @@ class PreviewResults(ExtraEval):
     def compute_confusion_matrix(self) -> np.ndarray:
         """Compute the confusion matrix for the current evaluation.
 
+        Ground truths that COCO ignores, such as crowd regions, and the
+        detections matched to them are not counted.
+
         Returns:
             np.ndarray: The confusion matrix.
 
@@ -159,6 +162,9 @@ class PreviewResults(ExtraEval):
         fp = {}
 
         for _, ann in self.cocoGt.anns.items():
+            if self.cocoEval._is_ignored(ann):
+                continue
+
             if ann.get("dt_id") is not None:
                 dt_ann = self.cocoDt.anns[ann["dt_id"]]
 

@@ -311,3 +311,62 @@ def test_extended_metrics_works_with_iou50():
     assert "precision" in result
     assert "recall" in result
     assert "class_map" in result
+
+
+def _preview_with_ignored(annotations: list[dict], detections: list[dict], iou_type: str) -> PreviewResults:
+    """Evaluate one image with a single "person" category."""
+    coco_gt = COCO({
+        "images": [{"id": 1, "width": 200, "height": 200}],
+        "categories": [{"id": 1, "name": "person", "keypoints": ["nose"], "skeleton": []}],
+        "annotations": [{"image_id": 1, "category_id": 1, "iscrowd": 0, **ann} for ann in annotations],
+    })
+    coco_dt = coco_gt.loadRes([{"image_id": 1, "category_id": 1, **det} for det in detections])
+    return PreviewResults(coco_gt, coco_dt, iouType=iou_type, iou_tresh=0.5, kpt_oks_sigmas=[0.05])
+
+
+def test_crowd_regions_are_left_out_of_extra_results():
+    """Crowd regions and the detections inside them must not count, as in
+    AP."""
+    preview = _preview_with_ignored(
+        annotations=[
+            {"id": 1, "bbox": [10, 10, 20, 20], "area": 400},
+            # This crowd covers the person. Its IoU with the first detection is 1.0, the person's only 0.6.
+            {"id": 2, "bbox": [0, 0, 60, 60], "area": 3600, "iscrowd": 1},
+            {"id": 3, "bbox": [150, 150, 40, 40], "area": 1600, "iscrowd": 1},
+        ],
+        detections=[
+            {"bbox": [10, 10, 20, 12], "score": 0.9},
+            {"bbox": [40, 40, 10, 10], "score": 0.8},
+        ],
+        iou_type="bbox",
+    )
+
+    # Columns: person, fp, fn.
+    assert preview.compute_confusion_matrix().tolist() == [[1.0, 0.0, 0.0]]
+    assert preview.fp_image_ann_map == {}
+    assert preview.fn_image_ann_map == {}
+
+    # The stricter default thresholds pair the first detection with the crowd as well.
+    evaluator = COCOeval_faster(preview.cocoGt, preview.cocoDt, "bbox", extra_calc=True)
+    evaluator.run()
+    person_match, crowd_match = (evaluator.cocoDt.anns[dt_id] for dt_id in (1, 2))
+    assert (person_match["tp"], person_match["gt_id"], person_match["iou"]) == (True, 1, pytest.approx(0.6))
+    assert crowd_match["gt_id"] == 2
+    assert "tp" not in crowd_match and "fp" not in crowd_match
+    assert evaluator.stats_as_dict["mIoU"] == pytest.approx(0.6)
+
+
+def test_people_without_labeled_keypoints_are_not_false_negatives():
+    """COCO ignores objects without labeled keypoints in keypoint
+    evaluation."""
+    preview = _preview_with_ignored(
+        annotations=[
+            {"id": 1, "bbox": [10, 10, 40, 40], "area": 1600, "num_keypoints": 1, "keypoints": [12, 12, 2]},
+            {"id": 2, "bbox": [120, 120, 40, 40], "area": 1600, "num_keypoints": 0, "keypoints": [0, 0, 0]},
+        ],
+        detections=[{"keypoints": [12, 12, 2], "score": 0.9}],
+        iou_type="keypoints",
+    )
+
+    assert preview.compute_confusion_matrix().tolist() == [[1.0, 0.0, 0.0]]
+    assert preview.fn_image_ann_map == {}

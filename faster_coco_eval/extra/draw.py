@@ -246,7 +246,8 @@ def display_image(
                     "category={}".format(categories_labels[ann["category_id"]]),
                     "score={:.2f}".format(ann["score"]),
                 ]
-                if ann.get("tp", False):
+                # A match with an ignored ground truth has a gt_id, but is neither TP nor FP.
+                if ann.get("tp", False) or ann.get("gt_id") is not None:
                     if display_tp:
                         tp_text = ["<b>DT</b>"] + _text
 

@@ -128,6 +128,15 @@ class TestExtraDraw(unittest.TestCase):
         self.assertEqual(fig.layout.height, 700)
         self.assertEqual(fig.layout.width, 900)
 
+    def test_display_image_detection_matched_to_ignored_ground_truth(self):
+        """Such a detection has a gt_id but no tp flag, and is not an error."""
+        dt = DummyCOCO(self.image_path)
+        dt.imgToAnns[1][0].update(score=0.9, gt_id=1)
+
+        fig = display_image(self.dummy_coco, dt, image_id=1, return_fig=True)
+        self.assertEqual([trace.legendgroup for trace in fig.data[1:]], ["gt", "tp"])
+        self.assertIsNone(display_image(self.dummy_coco, dt, image_id=1, show_false_only=True, return_fig=True))
+
     def test_display_matrix(self):
         mat = np.array([[2, 1, 0], [1, 3, 0]])
         labels = ["class1"]

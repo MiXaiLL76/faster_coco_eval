@@ -133,6 +133,20 @@ class COCOeval:
         """
         self._print_function = value
 
+    def _is_ignored(self, gt: dict) -> bool:
+        """Check whether COCO leaves a ground truth out of the evaluation.
+
+        Args:
+            gt (dict): Ground truth annotation.
+
+        Returns:
+            bool: True for crowd regions and, in keypoint evaluation, for objects without labeled keypoints.
+        """
+        # pycocotools gives iscrowd precedence over a dataset-provided ignore flag.
+        if int(gt.get("iscrowd", 0)):
+            return True
+        return "keypoints" in self.params.iouType and gt.get("num_keypoints", 0) == 0
+
     def _prepare(self):
         """Prepare self.gt_dataset and self.dt_dataset for evaluation based on
         params.
@@ -172,11 +186,8 @@ class COCOeval:
         if self.lvis_style or p.compute_rle:
             dts = [dict(ann) for ann in dts]
 
-        # pycocotools gives iscrowd precedence over a dataset-provided ignore flag.
         for gt in gts:
-            gt["ignore"] = int(gt.get("iscrowd", 0))
-            if "keypoints" in p.iouType:
-                gt["ignore"] = (gt.get("num_keypoints", 0) == 0) or gt["ignore"]
+            gt["ignore"] = self._is_ignored(gt)
 
         img_pl = defaultdict(set)  # per image list of categories present in image
         img_nl = {}  # per image map of categories not present in image

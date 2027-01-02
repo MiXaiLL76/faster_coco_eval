@@ -194,6 +194,10 @@ class COCOeval_faster(COCOevalBase):
         Likewise, a detection's ``gt_id`` and ``iou`` come from its highest
         IoU/OKS pair, with ties going to the lower ground truth id.
 
+        Ignored ground truths (see ``_is_ignored``) are never false negatives.
+        A detection paired only with ignored ground truths keeps its ``gt_id``
+        and ``iou``, but is neither a true nor a false positive.
+
         Returns:
             None
         """
@@ -204,15 +208,17 @@ class COCOeval_faster(COCOevalBase):
                 for key in ("tp", "fp", "fn", "gt_id", "dt_id", "iou"):
                     ann.pop(key, None)
 
+        ignored = self._ignored_gt_ids()
         pairs = [(iou, *map(int, dt_gt.split("_", 1))) for dt_gt, iou in self.eval["matched"].items()]
-        pairs.sort(key=lambda pair: (-pair[0], pair[1], pair[2]))
+        pairs.sort(key=lambda pair: (pair[2] in ignored, -pair[0], pair[1], pair[2]))
 
         # Apply the pairs from worst to best, so the best one is written last.
         for iou, dt_id, gt_id in reversed(pairs):
             _gt_ann = self.cocoGt.anns[gt_id]
             _dt_ann = self.cocoDt.anns[dt_id]
 
-            _dt_ann["tp"] = True
+            if gt_id not in ignored:
+                _dt_ann["tp"] = True
             _dt_ann["gt_id"] = gt_id
             _dt_ann["iou"] = iou
             _gt_ann["dt_id"] = dt_id
@@ -222,21 +228,27 @@ class COCOeval_faster(COCOevalBase):
                 self.cocoDt.anns[dt_id]["fp"] = True
 
         for gt_id in self.cocoGt.anns.keys():
-            if self.cocoGt.anns[gt_id].get("dt_id") is None:
+            if gt_id not in ignored and self.cocoGt.anns[gt_id].get("dt_id") is None:
                 self.cocoGt.anns[gt_id]["fn"] = True
+
+    def _ignored_gt_ids(self) -> set[int]:
+        """Return the ids of the ground truths that COCO ignores."""
+        return {gt_id for gt_id, gt in self.cocoGt.anns.items() if self._is_ignored(gt)}
 
     def compute_mIoU(self) -> float:
         """Compute the mean Intersection over Union (mIoU) metric.
 
         Returns:
-            float: Mean IoU across all matched detections and ground truths.
+            float: Mean IoU across all matched detections and non-ignored ground truths.
         """
         matched = self.eval.get("matched")
         if matched is None:
             raise RuntimeError("Matching data is unavailable; run the evaluation and accumulation pipeline first")
         if not matched:
             return 0.0
-        return sum(matched.values()) / len(matched)
+        ignored = self._ignored_gt_ids()
+        ious = [iou for dt_gt, iou in matched.items() if int(dt_gt.split("_", 1)[1]) not in ignored]
+        return sum(ious) / len(ious) if ious else 0.0
 
     def compute_mAUC(self) -> float:
         """Compute mean PR-curve area at the first IoU threshold and largest
