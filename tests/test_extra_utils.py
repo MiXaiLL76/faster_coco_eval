@@ -105,6 +105,32 @@ def test_conver_mask_to_poly_boundary_cases():
 
 
 @pytest.mark.skipif(not opencv_available, reason="OpenCV not available")
+@pytest.mark.parametrize(
+    "bbox",
+    [
+        [20, 30, 60, 40],
+        [20.9, 30.9, 58.2, 38.2],
+        [19.6, 29.6, 60.8, 40.8],
+    ],
+)
+def test_conver_mask_to_poly_fractional_bbox(bbox):
+    """The polygon follows the mask, whatever the fraction of the bbox."""
+    mask = np.zeros((100, 100), dtype=np.uint8)
+    mask[30:70, 20:80] = 255
+
+    assert conver_mask_to_poly(mask, bbox) == [[20, 30, 20, 69, 79, 69, 79, 30]]
+
+
+@pytest.mark.skipif(not opencv_available, reason="OpenCV not available")
+def test_conver_mask_to_poly_fractional_bbox_keeps_last_row_and_column():
+    """A small object has no margin, so the crop must round outwards."""
+    mask = np.zeros((100, 100), dtype=np.uint8)
+    mask[30:38, 20:28] = 255
+
+    assert conver_mask_to_poly(mask, [20.4, 30.4, 7.4, 7.4]) == [[20, 30, 20, 37, 27, 37, 27, 30]]
+
+
+@pytest.mark.skipif(not opencv_available, reason="OpenCV not available")
 def test_conver_mask_to_poly_empty_mask():
     """Test mask to polygon conversion with empty mask."""
     mask = np.zeros((100, 100), dtype=np.uint8)

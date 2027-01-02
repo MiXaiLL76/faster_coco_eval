@@ -40,27 +40,17 @@ def conver_mask_to_poly(mask: np.ndarray, bbox: list, boxes_margin: float = 0.1)
     y2 = y1 + h
 
     m_w, m_h = int(w * boxes_margin), int(h * boxes_margin)
-    x1 -= m_w
-    if x1 < 0:
-        x1 = 0
-
-    y1 -= m_h
-    if y1 < 0:
-        y1 = 0
-
-    x2 += m_w
-    y2 += m_h
-
     mask_h, mask_w = mask.shape[:2]
 
-    if x2 > mask_w:
-        x2 = mask_w
-
-    if y2 > mask_h:
-        y2 = mask_h
+    # Round outwards to whole pixels: the crop then contains the full bbox, and
+    # its origin can be added back to the contours without shifting them.
+    x1 = max(int(np.floor(x1 - m_w)), 0)
+    y1 = max(int(np.floor(y1 - m_h)), 0)
+    x2 = min(int(np.ceil(x2 + m_w)), mask_w)
+    y2 = min(int(np.ceil(y2 + m_h)), mask_h)
 
     coords, _ = cv2.findContours(
-        mask[int(y1) : int(y2), int(x1) : int(x2)].astype(np.uint8),
+        mask[y1:y2, x1:x2].astype(np.uint8),
         cv2.RETR_TREE,
         cv2.CHAIN_APPROX_SIMPLE,
     )
