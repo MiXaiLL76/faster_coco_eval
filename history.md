@@ -11,6 +11,7 @@
 - [x] **breaking change**: Support Python 3.10 and later only.
 - [x] Restore IEEE floating-point semantics by removing compiler fast-math assumptions; numerical edge cases involving non-finite values or signed zero may change.
 - [x] Include runtime requirements and project metadata in source distributions; missing requirement files now fail loudly during packaging.
+- [x] **behavior change**: ground truths that COCO ignores (crowd regions and, for keypoints, objects without labeled keypoints) no longer count in `compute_confusion_matrix()`, `mIoU` and the `tp`/`fn` flags. AP and AR already ignored them and do not change.
 - [x] Fix `Curves.build_ced_curve()` returning an empty list: it looked for a `matched` key that evaluation never sets <https://github.com/MiXaiLL76/faster_coco_eval/issues/154>
 - [x] `dt_id`, `gt_id` and `iou` now come from the highest-IoU/OKS match (ties: lower id) instead of depending on hash map order; `Curves.build_ced_curve()` uses this pairing <https://github.com/MiXaiLL76/faster_coco_eval/pull/155>
 - [x] **behavior change**: `Curves.build_ced_curve()` now always raises `ValueError` when `iouType` is not `keypoints`; before it could return an empty list <https://github.com/MiXaiLL76/faster_coco_eval/pull/155>
