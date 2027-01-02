@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <exception>
 #include <future>
+#include <map>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <unordered_map>
 
 // clang-format off
 #include "cocoeval.h"
@@ -213,135 +215,12 @@ static std::string format_id(const ObjectId& id) {
         return stream.str();
 }
 
-std::vector<ImageEvaluation> EvaluateImages(
-    const std::vector<std::array<double, 2>>& area_ranges, int max_detections,
-    const std::vector<double>& iou_thresholds,
-    const ImageCategoryInstances<std::vector<double>>& image_category_ious,
-    const LightweightDataset& gt_dataset, const LightweightDataset& dt_dataset,
-    const std::vector<ObjectId>& img_ids, const std::vector<ObjectId>& cat_ids,
-    bool useCats) {
-        const int num_area_ranges = (const int)area_ranges.size();
-        const int num_images = (const int)img_ids.size();
-        const int num_categories = useCats ? (const int)cat_ids.size() : 1;
-
-        if (image_category_ious.size() != img_ids.size()) {
-                std::ostringstream error;
-                error
-                    << "image_category_ious must contain one entry per image; "
-                    << "expected " << img_ids.size() << ", got "
-                    << image_category_ious.size() << ".";
-                throw std::runtime_error(error.str());
-        }
-
-        // Convert Python-backed annotations before evaluation so the matching
-        // loop reads only stable C++ values.
-        const auto image_category_ground_truth_instances =
-            gt_dataset.get_cpp_instances(img_ids, cat_ids, useCats);
-        const auto image_category_detection_instances =
-            dt_dataset.get_cpp_instances(img_ids, cat_ids, useCats);
-
-        for (auto i = 0; i < num_images; ++i) {
-                if (image_category_ious[i].size() !=
-                    static_cast<std::size_t>(num_categories)) {
-                        std::ostringstream error;
-                        error << "image_category_ious[" << i
-                              << "] for image id " << format_id(img_ids[i])
-                              << " must contain one entry per evaluated "
-                                 "category; expected "
-                              << num_categories << ", got "
-                              << image_category_ious[i].size() << ".";
-                        throw std::runtime_error(error.str());
-                }
-        }
-
-        std::vector<ImageEvaluation> results_all(num_images * num_area_ranges *
-                                                 num_categories);
-
-        auto evaluate_image_category = [&](const std::size_t task_index) {
-                const auto i = static_cast<int>(task_index / num_categories);
-                const auto c = static_cast<int>(task_index % num_categories);
-                const ObjectId& img_id = img_ids[i];
-                const auto& ground_truth_instances =
-                    image_category_ground_truth_instances[i][c];
-                const auto& detection_instances =
-                    image_category_detection_instances[i][c];
-                std::vector<uint64_t> detection_sorted_indices;
-                std::vector<uint64_t> ground_truth_sorted_indices;
-                std::vector<bool> ignores;
-
-                SortInstancesByDetectionScore(detection_instances,
-                                              &detection_sorted_indices);
-                if ((int)detection_sorted_indices.size() > max_detections) {
-                        detection_sorted_indices.resize(max_detections);
-                }
-
-                // IoU rows must follow detection_sorted_indices, because the
-                // matcher indexes each row by its score-sorted detection slot.
-                const auto& category_ious = image_category_ious[i][c];
-                const std::size_t expected_ground_truth =
-                    ground_truth_instances.size();
-                const std::size_t expected_detections =
-                    expected_ground_truth == 0 ||
-                            detection_sorted_indices.empty()
-                        ? 0
-                        : detection_sorted_indices.size();
-
-                if (category_ious.size() != expected_detections) {
-                        std::ostringstream error;
-                        error << "image_category_ious[" << i << "][" << c
-                              << "] for image id " << format_id(img_id);
-                        if (useCats) {
-                                error << " and category id "
-                                      << format_id(cat_ids[c]);
-                        } else {
-                                error << " with merged categories";
-                        }
-                        error << " has an invalid detection dimension; "
-                                 "expected "
-                              << expected_detections << ", got "
-                              << category_ious.size() << ".";
-                        throw std::runtime_error(error.str());
-                }
-
-                for (std::size_t d = 0; d < category_ious.size(); ++d) {
-                        if (category_ious[d].size() != expected_ground_truth) {
-                                std::ostringstream error;
-                                error << "image_category_ious[" << i << "]["
-                                      << c << "][" << d << "] for image id "
-                                      << format_id(img_id);
-                                if (useCats) {
-                                        error << " and category id "
-                                              << format_id(cat_ids[c]);
-                                } else {
-                                        error << " with merged categories";
-                                }
-                                error << " has an invalid ground-truth "
-                                         "dimension; expected "
-                                      << expected_ground_truth << ", got "
-                                      << category_ious[d].size() << ".";
-                                throw std::runtime_error(error.str());
-                        }
-                }
-
-                for (size_t a = 0; a < area_ranges.size(); ++a) {
-                        SortInstancesByIgnore(
-                            area_ranges[a], ground_truth_instances,
-                            &ground_truth_sorted_indices, &ignores);
-
-                        MatchDetectionsToGroundTruth(
-                            detection_instances, detection_sorted_indices,
-                            ground_truth_instances, ground_truth_sorted_indices,
-                            ignores, category_ious, iou_thresholds,
-                            area_ranges[a],
-                            &results_all[c * num_area_ranges * num_images +
-                                         a * num_images + i]);
-                }
-        };
-
-        const std::size_t num_tasks =
-            static_cast<std::size_t>(num_images) * num_categories;
+// Run tasks [0, num_tasks) on all available cores. The first exception is
+// rethrown after every worker has stopped. Tasks must not touch Python objects.
+template <typename Task>
+void RunTasks(const std::size_t num_tasks, const Task& task) {
         if (num_tasks == 0) {
-                return results_all;
+                return;
         }
 
         const std::size_t worker_count = std::min<std::size_t>(
@@ -350,26 +229,24 @@ std::vector<ImageEvaluation> EvaluateImages(
         {
                 py::gil_scoped_release release;
                 if (worker_count == 1) {
-                        for (std::size_t task_index = 0; task_index < num_tasks;
-                             ++task_index) {
-                                try {
-                                        evaluate_image_category(task_index);
-                                } catch (...) {
-                                        first_exception =
-                                            std::current_exception();
-                                        break;
+                        try {
+                                for (std::size_t task_index = 0;
+                                     task_index < num_tasks; ++task_index) {
+                                        task(task_index);
                                 }
+                        } catch (...) {
+                                first_exception = std::current_exception();
                         }
                 } else {
                         std::atomic<std::size_t> next_task{0};
-                        auto evaluate_tasks = [&]() {
+                        auto run_worker = [&]() {
                                 while (true) {
                                         const std::size_t task_index =
                                             next_task.fetch_add(1);
                                         if (task_index >= num_tasks) {
                                                 return;
                                         }
-                                        evaluate_image_category(task_index);
+                                        task(task_index);
                                 }
                         };
 
@@ -377,8 +254,8 @@ std::vector<ImageEvaluation> EvaluateImages(
                         futures.reserve(worker_count);
                         for (std::size_t worker = 0; worker < worker_count;
                              ++worker) {
-                                futures.emplace_back(std::async(
-                                    std::launch::async, evaluate_tasks));
+                                futures.emplace_back(
+                                    std::async(std::launch::async, run_worker));
                         }
 
                         for (auto& future : futures) {
@@ -396,6 +273,142 @@ std::vector<ImageEvaluation> EvaluateImages(
         if (first_exception) {
                 std::rethrow_exception(first_exception);
         }
+}
+
+// Evaluate one image/category combination for every area range. The result for
+// area range a is written to results[a * area_stride]. cat_id is null when
+// categories are merged; i and c only serve to word errors.
+void EvaluateImageCategory(
+    const std::vector<std::array<double, 2>>& area_ranges, int max_detections,
+    const std::vector<double>& iou_thresholds,
+    const std::vector<InstanceAnnotation>& ground_truth_instances,
+    const std::vector<InstanceAnnotation>& detection_instances,
+    const std::vector<std::vector<double>>& category_ious, const int i,
+    const int c, const ObjectId& img_id, const ObjectId* cat_id,
+    ImageEvaluation* results, const std::size_t area_stride) {
+        std::vector<uint64_t> detection_sorted_indices;
+        std::vector<uint64_t> ground_truth_sorted_indices;
+        std::vector<bool> ignores;
+
+        SortInstancesByDetectionScore(detection_instances,
+                                      &detection_sorted_indices);
+        if ((int)detection_sorted_indices.size() > max_detections) {
+                detection_sorted_indices.resize(max_detections);
+        }
+
+        // IoU rows must follow detection_sorted_indices, because the
+        // matcher indexes each row by its score-sorted detection slot.
+        const std::size_t expected_ground_truth = ground_truth_instances.size();
+        const std::size_t expected_detections =
+            expected_ground_truth == 0 || detection_sorted_indices.empty()
+                ? 0
+                : detection_sorted_indices.size();
+
+        if (category_ious.size() != expected_detections) {
+                std::ostringstream error;
+                error << "image_category_ious[" << i << "][" << c
+                      << "] for image id " << format_id(img_id);
+                if (cat_id) {
+                        error << " and category id " << format_id(*cat_id);
+                } else {
+                        error << " with merged categories";
+                }
+                error << " has an invalid detection dimension; "
+                         "expected "
+                      << expected_detections << ", got " << category_ious.size()
+                      << ".";
+                throw std::runtime_error(error.str());
+        }
+
+        for (std::size_t d = 0; d < category_ious.size(); ++d) {
+                if (category_ious[d].size() != expected_ground_truth) {
+                        std::ostringstream error;
+                        error << "image_category_ious[" << i << "][" << c
+                              << "][" << d << "] for image id "
+                              << format_id(img_id);
+                        if (cat_id) {
+                                error << " and category id "
+                                      << format_id(*cat_id);
+                        } else {
+                                error << " with merged categories";
+                        }
+                        error << " has an invalid ground-truth "
+                                 "dimension; expected "
+                              << expected_ground_truth << ", got "
+                              << category_ious[d].size() << ".";
+                        throw std::runtime_error(error.str());
+                }
+        }
+
+        for (size_t a = 0; a < area_ranges.size(); ++a) {
+                SortInstancesByIgnore(area_ranges[a], ground_truth_instances,
+                                      &ground_truth_sorted_indices, &ignores);
+
+                MatchDetectionsToGroundTruth(
+                    detection_instances, detection_sorted_indices,
+                    ground_truth_instances, ground_truth_sorted_indices,
+                    ignores, category_ious, iou_thresholds, area_ranges[a],
+                    &results[a * area_stride]);
+        }
+}
+
+std::vector<ImageEvaluation> EvaluateImages(
+    const std::vector<std::array<double, 2>>& area_ranges, int max_detections,
+    const std::vector<double>& iou_thresholds,
+    const ImageCategoryInstances<std::vector<double>>& image_category_ious,
+    const LightweightDataset& gt_dataset, const LightweightDataset& dt_dataset,
+    const std::vector<ObjectId>& img_ids, const std::vector<ObjectId>& cat_ids,
+    bool useCats) {
+        const std::size_t num_area_ranges = area_ranges.size();
+        const std::size_t num_images = img_ids.size();
+        const std::size_t num_categories = useCats ? cat_ids.size() : 1;
+
+        if (image_category_ious.size() != img_ids.size()) {
+                std::ostringstream error;
+                error
+                    << "image_category_ious must contain one entry per image; "
+                    << "expected " << img_ids.size() << ", got "
+                    << image_category_ious.size() << ".";
+                throw std::runtime_error(error.str());
+        }
+
+        // Convert Python-backed annotations before evaluation so the matching
+        // loop reads only stable C++ values.
+        const auto image_category_ground_truth_instances =
+            gt_dataset.get_cpp_instances(img_ids, cat_ids, useCats);
+        const auto image_category_detection_instances =
+            dt_dataset.get_cpp_instances(img_ids, cat_ids, useCats);
+
+        for (std::size_t i = 0; i < num_images; ++i) {
+                if (image_category_ious[i].size() != num_categories) {
+                        std::ostringstream error;
+                        error << "image_category_ious[" << i
+                              << "] for image id " << format_id(img_ids[i])
+                              << " must contain one entry per evaluated "
+                                 "category; expected "
+                              << num_categories << ", got "
+                              << image_category_ious[i].size() << ".";
+                        throw std::runtime_error(error.str());
+                }
+        }
+
+        std::vector<ImageEvaluation> results_all(num_images * num_area_ranges *
+                                                 num_categories);
+
+        RunTasks(num_images * num_categories,
+                 [&](const std::size_t task_index) {
+                         const std::size_t i = task_index / num_categories;
+                         const std::size_t c = task_index % num_categories;
+                         EvaluateImageCategory(
+                             area_ranges, max_detections, iou_thresholds,
+                             image_category_ground_truth_instances[i][c],
+                             image_category_detection_instances[i][c],
+                             image_category_ious[i][c], static_cast<int>(i),
+                             static_cast<int>(c), img_ids[i],
+                             useCats ? &cat_ids[c] : nullptr,
+                             &results_all[c * num_area_ranges * num_images + i],
+                             num_images);
+                 });
 
         return results_all;
 }
@@ -650,8 +663,16 @@ void ComputePrecisionRecallCurve(
                 }
         }
 }
-py::dict Accumulate(const py::object& params,
-                    const std::vector<ImageEvaluation>& evaluations) {
+
+// Accumulate evaluations stored in category order, then area range order.
+// Category c holds one evaluation per area range for each of its
+// category_offsets[c + 1] - category_offsets[c] images, in image order. Images
+// without any annotation of a category do not affect its curves and may be left
+// out. evaluations_size is reported as is, and includes those images.
+py::dict AccumulateCategories(const py::object& params,
+                              const std::vector<ImageEvaluation>& evaluations,
+                              const std::vector<std::size_t>& category_offsets,
+                              const std::size_t evaluations_size) {
         const std::vector<double> recall_thresholds =
             list_to_vec<double>(params.attr("recThrs"));
         const std::vector<int> max_detections =
@@ -674,7 +695,6 @@ py::dict Accumulate(const py::object& params,
         const int num_area_ranges = (const int)py::len(params.attr("areaRng"));
         const int num_max_detections =
             (const int)py::len(params.attr("maxDets"));
-        const int num_images = (const int)py::len(params.attr("imgIds"));
 
         std::vector<DetectionScores> scores_at_50(
             iou50_index < 0 ? 0 : num_categories);
@@ -702,20 +722,20 @@ py::dict Accumulate(const py::object& params,
 
                 const std::size_t task_count =
                     static_cast<std::size_t>(num_categories * num_area_ranges);
-                const std::size_t worker_count = std::min<std::size_t>(
-                    task_count,
-                    std::max(1u, std::thread::hardware_concurrency()));
-
                 auto accumulate_category_area = [&](const std::size_t
                                                         task_index) {
                         const auto c =
                             static_cast<int>(task_index / num_area_ranges);
                         const auto a =
                             static_cast<int>(task_index % num_area_ranges);
-                        // The COCO PythonAPI stores images contiguously
-                        // within each category/area combination.
+                        // Images are stored contiguously within each
+                        // category/area combination.
+                        const auto num_category_images = static_cast<int64_t>(
+                            category_offsets[c + 1] - category_offsets[c]);
                         const int64_t evaluations_index =
-                            c * num_area_ranges * num_images + a * num_images;
+                            static_cast<int64_t>(category_offsets[c]) *
+                                num_area_ranges +
+                            a * num_category_images;
 
                         // Every task owns these temporary buffers and disjoint
                         // output slices, so workers cannot race on evaluator
@@ -729,9 +749,9 @@ py::dict Accumulate(const py::object& params,
 
                         const int num_valid_ground_truth =
                             BuildSortedDetectionList(
-                                evaluations, evaluations_index, num_images,
-                                maximum_detections, &evaluation_indices,
-                                &detection_scores,
+                                evaluations, evaluations_index,
+                                num_category_images, maximum_detections,
+                                &evaluation_indices, &detection_scores,
                                 &all_detection_sorted_indices,
                                 &image_detection_indices);
 
@@ -821,59 +841,7 @@ py::dict Accumulate(const py::object& params,
                         }
                 };
 
-                std::exception_ptr first_exception;
-                {
-                        py::gil_scoped_release release;
-                        if (worker_count == 1) {
-                                try {
-                                        for (std::size_t task_index = 0;
-                                             task_index < task_count;
-                                             ++task_index) {
-                                                accumulate_category_area(
-                                                    task_index);
-                                        }
-                                } catch (...) {
-                                        first_exception =
-                                            std::current_exception();
-                                }
-                        } else {
-                                std::atomic<std::size_t> next_task{0};
-                                auto accumulate_tasks = [&]() {
-                                        while (true) {
-                                                const std::size_t task_index =
-                                                    next_task.fetch_add(1);
-                                                if (task_index >= task_count) {
-                                                        return;
-                                                }
-                                                accumulate_category_area(
-                                                    task_index);
-                                        }
-                                };
-
-                                std::vector<std::future<void>> futures;
-                                futures.reserve(worker_count);
-                                for (std::size_t worker = 0;
-                                     worker < worker_count; ++worker) {
-                                        futures.emplace_back(
-                                            std::async(std::launch::async,
-                                                       accumulate_tasks));
-                                }
-
-                                for (auto& future : futures) {
-                                        try {
-                                                future.get();
-                                        } catch (...) {
-                                                if (!first_exception) {
-                                                        first_exception = std::
-                                                            current_exception();
-                                                }
-                                        }
-                                }
-                        }
-                }
-                if (first_exception) {
-                        std::rethrow_exception(first_exception);
-                }
+                RunTasks(task_count, accumulate_category_area);
         }
 
         time_t rawtime;
@@ -887,8 +855,6 @@ py::dict Accumulate(const py::object& params,
         localtime_r(&rawtime, &local_time);
 #endif
         strftime(buffer, 200, "%Y-%m-%d %H:%M:%S", &local_time);
-
-        int evaluations_size = static_cast<int>(evaluations.size());
 
         std::unordered_map<std::string, double> matched;
 
@@ -951,12 +917,28 @@ py::dict Accumulate(const py::object& params,
             "evaluations_size"_a = evaluations_size);
 }
 
-py::dict EvaluateAccumulate(
-    const py::object& params,
-    const ImageCategoryInstances<std::vector<double>>& image_category_ious,
-    const LightweightDataset& gt_dataset, const LightweightDataset& dt_dataset,
-    const std::vector<ObjectId>& img_ids, const std::vector<ObjectId>& cat_ids,
-    bool useCats) {
+py::dict Accumulate(const py::object& params,
+                    const std::vector<ImageEvaluation>& evaluations) {
+        const std::size_t num_categories =
+            params.attr("useCats").cast<int>() == 1
+                ? py::len(params.attr("catIds"))
+                : 1;
+        const std::size_t num_images = py::len(params.attr("imgIds"));
+
+        std::vector<std::size_t> category_offsets(num_categories + 1);
+        for (std::size_t c = 0; c <= num_categories; ++c) {
+                category_offsets[c] = c * num_images;
+        }
+        return AccumulateCategories(params, evaluations, category_offsets,
+                                    evaluations.size());
+}
+
+py::dict EvaluateAccumulate(const py::object& params, const py::dict& ious,
+                            const LightweightDataset& gt_dataset,
+                            const LightweightDataset& dt_dataset,
+                            const std::vector<ObjectId>& img_ids,
+                            const std::vector<ObjectId>& cat_ids,
+                            bool useCats) {
         const std::vector<int> max_detections =
             list_to_vec<int>(params.attr("maxDets"));
         const std::vector<std::array<double, 2>> area_ranges =
@@ -964,11 +946,125 @@ py::dict EvaluateAccumulate(
         const std::vector<double> iou_thresholds =
             list_to_vec<double>(params.attr("iouThrs"));
 
-        std::vector<ImageEvaluation> result =
-            EvaluateImages(area_ranges, max_detections.back(), iou_thresholds,
-                           image_category_ious, gt_dataset, dt_dataset, img_ids,
-                           cat_ids, useCats);
-        return Accumulate(params, result);
+        const std::size_t num_area_ranges = area_ranges.size();
+        const std::size_t num_categories = useCats ? cat_ids.size() : 1;
+
+        // Large-vocabulary datasets annotate few categories in each image, so
+        // visit only the image/category pairs that hold something instead of
+        // allocating results for every combination. Keys are (category index,
+        // image index), which iterates in the order AccumulateCategories()
+        // reads.
+        std::map<std::pair<std::size_t, std::size_t>,
+                 std::vector<std::vector<double>>>
+            pair_ious;
+        {
+                std::unordered_map<ObjectIdValue, std::size_t> image_indices;
+                std::unordered_map<ObjectIdValue, std::size_t> category_indices;
+                for (std::size_t i = 0; i < img_ids.size(); ++i) {
+                        image_indices.emplace(img_ids[i].value, i);
+                }
+                for (std::size_t c = 0; c < cat_ids.size(); ++c) {
+                        // Merged categories share index 0.
+                        category_indices.emplace(cat_ids[c].value,
+                                                 useCats ? c : 0);
+                }
+
+                for (const LightweightDataset* dataset :
+                     {&gt_dataset, &dt_dataset}) {
+                        for (const auto& key : dataset->keys()) {
+                                const auto image =
+                                    image_indices.find(key.first);
+                                const auto category =
+                                    category_indices.find(key.second);
+                                if (image != image_indices.end() &&
+                                    category != category_indices.end()) {
+                                        pair_ious.try_emplace(
+                                            {category->second, image->second});
+                                }
+                        }
+                }
+
+                for (const auto& item : ious) {
+                        const auto key = item.first.cast<py::tuple>();
+                        const auto image =
+                            image_indices.find(key[0].cast<ObjectId>().value);
+                        const auto category_id = key[1].cast<ObjectId>();
+                        const auto category =
+                            category_indices.find(category_id.value);
+                        if (image == image_indices.end() ||
+                            (useCats && category == category_indices.end())) {
+                                throw std::runtime_error(
+                                    "ious contains an image or category that "
+                                    "is not evaluated.");
+                        }
+                        pair_ious[{useCats ? category->second : 0,
+                                   image->second}] =
+                            item.second
+                                .cast<std::vector<std::vector<double>>>();
+                }
+        }
+
+        std::vector<std::size_t> category_offsets(num_categories + 1, 0);
+        for (const auto& pair : pair_ious) {
+                ++category_offsets[pair.first.first + 1];
+        }
+        std::partial_sum(category_offsets.begin(), category_offsets.end(),
+                         category_offsets.begin());
+
+        std::vector<ImageEvaluation> evaluations(pair_ious.size() *
+                                                 num_area_ranges);
+        {
+                // Convert Python-backed annotations before evaluation so the
+                // matching loop reads only stable C++ values.
+                struct PairInstances {
+                        std::size_t category;
+                        std::size_t image;
+                        std::vector<InstanceAnnotation> ground_truth;
+                        std::vector<InstanceAnnotation> detections;
+                        const std::vector<std::vector<double>>* ious;
+                };
+                const auto load_instances =
+                    [&](const LightweightDataset& dataset, const std::size_t i,
+                        const std::size_t c) {
+                            return useCats
+                                       ? dataset.get_cpp_annotations(img_ids[i],
+                                                                     cat_ids[c])
+                                       : dataset
+                                             .get_cpp_instances({img_ids[i]},
+                                                                cat_ids, false)
+                                             .front()
+                                             .front();
+                    };
+                std::vector<PairInstances> pairs;
+                pairs.reserve(pair_ious.size());
+                for (const auto& pair : pair_ious) {
+                        const auto [c, i] = pair.first;
+                        pairs.push_back({c, i, load_instances(gt_dataset, i, c),
+                                         load_instances(dt_dataset, i, c),
+                                         &pair.second});
+                }
+
+                RunTasks(pairs.size(), [&](const std::size_t task_index) {
+                        const PairInstances& pair = pairs[task_index];
+                        const std::size_t first_pair =
+                            category_offsets[pair.category];
+                        EvaluateImageCategory(
+                            area_ranges, max_detections.back(), iou_thresholds,
+                            pair.ground_truth, pair.detections, *pair.ious,
+                            static_cast<int>(pair.image),
+                            static_cast<int>(pair.category),
+                            img_ids[pair.image],
+                            useCats ? &cat_ids[pair.category] : nullptr,
+                            &evaluations[first_pair * num_area_ranges +
+                                         task_index - first_pair],
+                            category_offsets[pair.category + 1] - first_pair);
+                });
+        }
+        pair_ious.clear();
+
+        return AccumulateCategories(
+            params, evaluations, category_offsets,
+            img_ids.size() * num_area_ranges * num_categories);
 }
 
 // Computes the Area Under Curve (AUC) for precision-recall.

@@ -2,12 +2,11 @@
 # Modified work Copyright (c) 2024 MiXaiLL76
 
 import copy
-import itertools
 import logging
 import os
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -42,6 +41,39 @@ def _available_cpu_count() -> int:
             return len(available_cpus)
 
     return os.cpu_count() or 1
+
+
+class _PairIoUs(Mapping):
+    """IoU matrices keyed by ``(image_id, category_id)``.
+
+    Behaves like a dictionary holding every combination of image and
+    category, but stores only the computed matrices; other combinations
+    read as an empty list. Large-vocabulary datasets leave nearly all
+    combinations empty.
+    """
+
+    def __init__(self, image_ids: list, category_ids: list):
+        self.computed: dict = {}
+        self._image_ids = dict.fromkeys(image_ids)
+        self._category_ids = dict.fromkeys(category_ids)
+
+    def __getitem__(self, pair: tuple) -> list | np.ndarray:
+        if pair in self.computed:
+            return self.computed[pair]
+        if pair in self:
+            return []
+        raise KeyError(pair)
+
+    def __contains__(self, pair: object) -> bool:
+        return (
+            isinstance(pair, tuple) and len(pair) == 2 and pair[0] in self._image_ids and pair[1] in self._category_ids
+        )
+
+    def __iter__(self) -> Iterator[tuple]:
+        return ((image_id, category_id) for image_id in self._image_ids for category_id in self._category_ids)
+
+    def __len__(self) -> int:
+        return len(self._image_ids) * len(self._category_ids)
 
 
 class COCOeval_faster(COCOevalBase):
@@ -82,14 +114,23 @@ class COCOeval_faster(COCOevalBase):
         else:
             raise ValueError(f"p.iouType must be segm, bbox, boundary or keypoints. Get {p.iouType}")
 
-        all_iou_pairs = list(itertools.product(p.imgIds, catIds))
+        self.ious = _PairIoUs(p.imgIds, catIds)
+        ious = self.ious.computed
         nonempty_iou_pairs = getattr(self, "_nonempty_iou_pairs", None)
-        pairs_to_compute = (
-            all_iou_pairs
-            if nonempty_iou_pairs is None
-            else [pair for pair in all_iou_pairs if pair in nonempty_iou_pairs]
-        )
-        self.ious = {pair: [] for pair in all_iou_pairs}
+        if nonempty_iou_pairs is None:
+            pairs_to_compute = list(self.ious)
+        else:
+            # Sort the pairs by image, then category, without walking every combination.
+            image_index = {imgId: index for index, imgId in enumerate(p.imgIds)}
+            category_index = {catId: index for index, catId in enumerate(catIds)}
+            pairs_to_compute = [
+                (p.imgIds[i], catIds[c])
+                for i, c in sorted(
+                    (image_index[imgId], category_index[catId])
+                    for imgId, catId in nonempty_iou_pairs
+                    if imgId in image_index and catId in category_index
+                )
+            ]
 
         pair_count = len(pairs_to_compute)
         max_workers = 1
@@ -111,7 +152,7 @@ class COCOeval_faster(COCOevalBase):
 
                 while pending_ious:
                     pair, future = pending_ious.popleft()
-                    self.ious[pair] = future.result()
+                    ious[pair] = future.result()
                     try:
                         next_pair = next(iou_pairs)
                     except StopIteration:
@@ -119,22 +160,22 @@ class COCOeval_faster(COCOevalBase):
                     pending_ious.append((next_pair, executor.submit(computeIoU, *next_pair)))
         else:
             for pair in pairs_to_compute:
-                self.ious[pair] = computeIoU(*pair)
+                ious[pair] = computeIoU(*pair)
 
         # Memory optimization: pass datasets directly instead of pre-loading all instances
-
-        # List Comp faster then map of map
-        ious = [[self.ious[imgId, catId] for catId in catIds] for imgId in p.imgIds]
 
         self._paramsEval = copy.deepcopy(self.params)
 
         if self.separate_eval:
             # Call C++ implementation of self.evaluateImgs()
+            # List Comp faster then map of map
+            empty = []
+            dense_ious = [[ious.get((imgId, catId), empty) for catId in catIds] for imgId in p.imgIds]
             self._evalImgs_cpp = _C.COCOevalEvaluateImages(
                 p.areaRng,
                 p.maxDets[-1],
                 p.iouThrs,
-                ious,
+                dense_ious,
                 self.gt_dataset,
                 self.dt_dataset,
                 p.imgIds,

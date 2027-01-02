@@ -65,6 +65,9 @@ class LightweightDataset {
         // Get dataset size (number of (img_id, cat_id) pairs with annotations)
         size_t size() const;
 
+        // Get every stored (img_id, cat_id) pair, in no particular order
+        std::vector<ObjectIdPair> keys() const;
+
         // Pickle support: Serialize dataset contents to a tuple
         py::tuple make_tuple() const;
 

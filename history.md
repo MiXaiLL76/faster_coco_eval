@@ -14,6 +14,7 @@
 - [x] Fix `Curves.build_ced_curve()` returning an empty list: it looked for a `matched` key that evaluation never sets <https://github.com/MiXaiLL76/faster_coco_eval/issues/154>
 - [x] `dt_id`, `gt_id` and `iou` now come from the highest-IoU/OKS match (ties: lower id) instead of depending on hash map order; `Curves.build_ced_curve()` uses this pairing <https://github.com/MiXaiLL76/faster_coco_eval/pull/155>
 - [x] **behavior change**: `Curves.build_ced_curve()` now always raises `ValueError` when `iouType` is not `keypoints`; before it could return an empty list <https://github.com/MiXaiLL76/faster_coco_eval/pull/155>
+- [x] Evaluate and store only the image/category pairs that contain a ground truth or a detection. Memory no longer grows with images × categories × area ranges, which makes large-vocabulary datasets such as LVIS cheaper to evaluate. Results are unchanged. `COCOeval_faster.ious` is now a read-only mapping that still lists every pair. `separate_eval=True` keeps its full list of evaluations.
 
 ## v1.7.2
 
