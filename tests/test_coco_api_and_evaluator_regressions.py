@@ -1,5 +1,6 @@
 import inspect
 import os
+import pickle
 import subprocess
 import sys
 import threading
@@ -945,3 +946,118 @@ def test_extended_metrics_report_class_with_no_eligible_detections():
     assert class_metrics["map@50"] == 0.0
     assert class_metrics["precision"] == 0.0
     assert class_metrics["recall"] == 0.0
+
+
+def _make_sparse_data(seed: int, num_images: int, num_categories: int, num_boxes: int) -> tuple[COCO, COCO]:
+    """Scatter a few boxes over many image/category combinations."""
+    rng = np.random.default_rng(seed)
+    corners = rng.integers(0, 60, (num_boxes, 2))
+    sizes = rng.integers(4, 60, (num_boxes, 2))
+    image_ids = rng.integers(1, num_images + 1, num_boxes).tolist()
+    category_ids = rng.integers(1, num_categories + 1, num_boxes).tolist()
+    gt = COCO({
+        "images": [{"id": index, "width": 120, "height": 120} for index in range(1, num_images + 1)],
+        "categories": [{"id": index, "name": str(index)} for index in range(1, num_categories + 1)],
+        "annotations": [
+            {
+                "id": index + 1,
+                "image_id": image_ids[index],
+                "category_id": category_ids[index],
+                "bbox": [*corners[index].tolist(), *sizes[index].tolist()],
+                "area": int(sizes[index].prod()),
+                "iscrowd": int(rng.random() < 0.1),
+            }
+            for index in range(num_boxes)
+        ],
+    })
+    detections = []
+    for index in range(num_boxes):
+        # Shift real boxes, drop some, and give some a wrong category, so that
+        # pairs with only ground truths and only detections both occur.
+        if rng.random() < 0.2:
+            continue
+        wrong_category = rng.random() < 0.2
+        for _ in range(int(rng.integers(1, 4))):
+            detections.append({
+                "image_id": image_ids[index],
+                "category_id": int(rng.integers(1, num_categories + 1)) if wrong_category else category_ids[index],
+                "bbox": [*(corners[index] + rng.integers(0, 6, 2)).tolist(), *sizes[index].tolist()],
+                "score": int(rng.integers(0, 10)) / 10,
+            })
+    return gt, gt.loadRes(detections)
+
+
+@pytest.mark.parametrize("use_categories", [True, False])
+@pytest.mark.parametrize("subset", [False, True])
+@pytest.mark.parametrize("seed", range(5))
+def test_combined_evaluation_equals_separate_evaluation(seed: int, subset: bool, use_categories: bool):
+    """Leaving out empty image/category pairs must not change any result."""
+    results = []
+    for separate_eval in [False, True]:
+        gt, dt = _make_sparse_data(seed, num_images=12, num_categories=15, num_boxes=60)
+        evaluator = COCOeval_faster(gt, dt, "bbox", print_function=lambda *_: None, separate_eval=separate_eval)
+        evaluator.params.useCats = int(use_categories)
+        evaluator.params.maxDets = [1, 2, 5]
+        if subset:
+            evaluator.params.imgIds = [9, 2, 4, 7, 11]
+            evaluator.params.catIds = [14, 3, 8, 5, 1, 2]
+        evaluator.run()
+        results.append(evaluator)
+
+    combined, separate = results
+    for key in ["precision", "recall", "scores"]:
+        np.testing.assert_array_equal(combined.eval[key], separate.eval[key])
+    assert list(combined.eval["matched"].items()) == list(separate.eval["matched"].items())
+    assert combined.eval["matched"]
+    assert combined.eval["counts"] == separate.eval["counts"]
+    assert combined.eval["evaluations_size"] == separate.eval["evaluations_size"] == len(separate._evalImgs_cpp)
+    assert repr(combined.eval["_scores_at_50"]) == repr(separate.eval["_scores_at_50"])
+    assert combined.stats_as_dict == separate.stats_as_dict
+
+
+def test_ious_read_like_a_dictionary_of_every_pair():
+    """Pairs without an IoU matrix stay visible, and unknown pairs fail."""
+    gt, dt = _make_sparse_data(0, num_images=4, num_categories=6, num_boxes=12)
+    evaluator = COCOeval_faster(gt, dt, "bbox", print_function=lambda *_: None)
+    evaluator.evaluate()
+
+    ious = pickle.loads(pickle.dumps(evaluator.ious))
+    assert list(ious) == [(image_id, category_id) for image_id in range(1, 5) for category_id in range(1, 7)]
+    assert len(ious) == 24
+    shapes = {pair: np.shape(iou) for pair, iou in ious.items() if len(iou)}
+    assert set(shapes) == evaluator._nonempty_iou_pairs
+    assert list(ious.computed) == sorted(evaluator._nonempty_iou_pairs)
+    assert 1 < len(shapes) < 24
+    assert (4, 7) not in ious
+    with pytest.raises(KeyError):
+        ious[4, 7]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs the resource module")
+def test_evaluation_memory_does_not_grow_with_empty_pairs():
+    """Two million image/category pairs with 20 boxes must stay cheap."""
+    script = """
+import resource, sys
+from test_coco_api_and_evaluator_regressions import COCOeval_faster, _make_sparse_data
+
+gt, dt = _make_sparse_data(0, num_images=2000, num_categories=1000, num_boxes=20)
+evaluator = COCOeval_faster(gt, dt, "bbox", print_function=lambda *_: None)
+evaluator.params.iouThrs = evaluator.params.iouThrs[:1]
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+evaluator.evaluate()
+growth = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before
+print(growth // (1024 * 1024 if sys.platform == "darwin" else 1024))
+"""
+    # The child must import the same build of the package as this process.
+    package = os.path.dirname(os.path.dirname(os.path.abspath(faster_eval_api_module.__file__)))
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=os.path.dirname(os.path.abspath(__file__)),
+        env={**os.environ, "PYTHONPATH": os.path.dirname(package)},
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert int(completed.stdout) < 200, f"evaluate() grew by {completed.stdout.strip()} MB"

@@ -75,12 +75,16 @@ std::vector<ImageEvaluation> EvaluateImages(
 py::dict Accumulate(const py::object& params,
                     const std::vector<ImageEvaluation>& evalutations);
 
-py::dict EvaluateAccumulate(
-    const py::object& params,
-    const ImageCategoryInstances<std::vector<double>>& image_category_ious,
-    const LightweightDataset& gt_dataset, const LightweightDataset& dt_dataset,
-    const std::vector<ObjectId>& img_ids, const std::vector<ObjectId>& cat_ids,
-    bool useCats);
+// Equivalent to EvaluateImages() followed by Accumulate(), but only stores
+// results for image/category pairs that have a ground truth or a detection, so
+// memory follows the annotations instead of images X categories X area ranges.
+// ious maps (image id, category id) to the detection X ground truth matrix of
+// each pair that has both. With merged categories the category id is ignored.
+py::dict EvaluateAccumulate(const py::object& params, const py::dict& ious,
+                            const LightweightDataset& gt_dataset,
+                            const LightweightDataset& dt_dataset,
+                            const std::vector<ObjectId>& img_ids,
+                            const std::vector<ObjectId>& cat_ids, bool useCats);
 
 long double calc_auc(const std::vector<long double>& recall_list,
                      const std::vector<long double>& precision_list);

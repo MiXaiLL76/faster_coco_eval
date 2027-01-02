@@ -102,6 +102,17 @@ size_t LightweightDataset::size() const {
         return annotation_refs.size();
 }
 
+// Get every (img_id, cat_id) pair that has annotations
+std::vector<ObjectIdPair> LightweightDataset::keys() const {
+        std::lock_guard<std::mutex> guard(mutex);
+        std::vector<ObjectIdPair> result;
+        result.reserve(annotation_refs.size());
+        for (const auto& kv : annotation_refs) {
+                result.push_back(kv.first);
+        }
+        return result;
+}
+
 // Serialize dataset contents to a tuple for pickle support
 py::tuple LightweightDataset::make_tuple() const {
         AnnotationRefs annotations;
