@@ -261,9 +261,12 @@ class COCOeval:
 
         Returns:
             list: Frequency groups, grouping category indices by frequency label.
+                Every group is empty when categories are pooled.
         """
         p = self.params
         freq_groups = [[] for _ in p.img_count_lbl]
+        if not p.useCats:
+            return freq_groups
         cat_data = self.cocoGt.load_cats(p.cat_ids)
         for idx, _cat_data in enumerate(cat_data):
             frequency = _cat_data["frequency"]
